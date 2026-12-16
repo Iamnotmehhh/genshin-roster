@@ -5,7 +5,7 @@ a = Analysis(
     ['genshin-helper.py'],
     pathex=[],
     binaries=[],
-    datas=[('index.html', '.'), ('af-sets-data.js', '.')],
+    datas=[('index.html', '.'), ('af-sets-data.js', '.'), ('backup-format.js', '.'), ('sync-policy.js', '.'), ('allocation-search.js', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

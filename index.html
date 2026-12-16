@@ -455,6 +455,18 @@ details.legend summary { cursor: pointer; }
 .af-label { font-size: 13px; color: var(--muted); cursor: help; border-bottom: 1px dashed var(--line); }
 .af-stats { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 2px; font-size: 13px; color: var(--muted); }
 .af-stats b { font-size: 15px; color: var(--text); }
+.gacha-options { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:8px 2px; }
+.gacha-hide-three { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--text); cursor:pointer; font-size:13px; }
+.gacha-hide-three input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+.gacha-pool-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:10px 2px 16px; }
+.gacha-pool-card { min-width:0; padding:12px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+.gacha-pool-card h3 { margin:0 0 5px; font-size:15px; color:var(--text); }
+.gacha-pool-meta { color:var(--muted); font-size:12px; line-height:1.8; }
+.gacha-five-list { display:flex; flex-direction:column; gap:5px; margin-top:9px; }
+.gacha-five-item { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding-top:5px; border-top:1px solid var(--line); font-size:13px; }
+.gacha-five-name { min-width:0; overflow-wrap:anywhere; }
+.gacha-five-pity { flex:none; color:var(--accent); font-weight:600; white-space:nowrap; }
+@media (max-width: 700px) { .gacha-pool-grid { grid-template-columns:1fr; } }
 .af-badge { padding: 2px 9px; border-radius: 10px; font-size: 12px; color: #fff; white-space: nowrap; }
 .af-保护 { background: #2e8b57; }
 .af-保留 { background: #1f6fd6; }
@@ -589,9 +601,13 @@ details.legend summary { cursor: pointer; }
     <button id="btnGachaCsv">导出 CSV</button>
     <button id="btnGachaImport">导入 Excel/CSV</button>
     <input id="gachaImportFile" type="file" accept=".xlsx,.xls,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;">
-    <label class="hint">卡池 <select id="gachaPoolFilter" style="max-width:130px;"></select></label>
     <span class="hint" id="gachaStatus" style="flex:1;">需要在这台电脑上安装原神，并先在游戏里打开一次「祈愿历史记录」页面</span>
     <button id="btnGachaPath">设置游戏/缓存目录</button>
+  </div>
+  <div class="gacha-options">
+    <label class="hint">卡池 <select id="gachaPoolFilter" style="max-width:130px;"></select></label>
+    <label class="gacha-hide-three"><input type="checkbox" id="gachaHideThree"><span>隐藏三星记录</span></label>
+    <span class="hint">仅影响下方记录列表，不会删除已导入的数据或改变统计结果</span>
   </div>
   <div id="gachaPathArea" class="hint" style="margin-top:6px;display:none;">
     <input id="gachaPathInput" placeholder="输入原神游戏目录或 webCaches 目录" style="width:min(420px,80vw);">
@@ -825,11 +841,12 @@ details.legend summary { cursor: pointer; }
       </div>
     </div>
     <div id="baiduSyncArea" style="display:none;margin-top:8px;">
+      <div class="hint" style="margin-bottom:6px;">当前账号 UID：<b id="baiduActiveUid">未绑定</b>。按下方「立即同步」前，请先在「UID 同步」中输入 9 位 UID。</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <button type="button" id="btnBaiduSync" class="primary">立即同步（双向）</button>
         <span id="baiduLastSync" class="hint"></span>
       </div>
-      <div class="hint" style="margin-top:4px;">打开页面时也会自动检查一次：云端较新→提示拉取，本地较新→自动上传，两边都改过→询问您采用哪边（被覆盖的一方会存进助手目录做冲突备份，不丢数据）。</div>
+      <div class="hint" style="margin-top:4px;">打开页面时也会自动检查一次：云端较新→提示拉取，本地较新→自动上传，两边都改过→询问您采用哪边。覆盖前会先将被覆盖的数据保存到本机自动备份；若备份失败，同步会停止。</div>
     </div>
   </div>
   <div class="dialog-actions">
@@ -981,6 +998,9 @@ details.legend summary { cursor: pointer; }
 <!-- 圣遗物套装图鉴（离线快照：米游社wiki ch218；「更新角色库」可在线刷新） -->
 <script>window.__errs = []; window.addEventListener("error", function(e) { window.__errs.push((e.message || "?") + " @ " + (e.filename || "?").split("/").pop() + ":" + e.lineno); }); window.addEventListener("unhandledrejection", function(e) { window.__errs.push("unhandledrejection: " + (e.reason && e.reason.message || e.reason)); });</script>
 <script src="af-sets-data.js"></script>
+<script src="backup-format.js"></script>
+<script src="sync-policy.js"></script>
+<script src="allocation-search.js"></script>
 <!-- ============ QR 生成库（qrcode-generator 1.4.4, MIT, 本地内嵌无外部请求） ============ -->
 <script>
 //---------------------------------------------------------------------
@@ -3525,13 +3545,20 @@ function pieceShort(piece) {
 
 /* ---------- 圣遗物池管理 ---------- */
 function saveAlloc() {
-  try { localStorage.setItem(ALLOC_LS_KEY, JSON.stringify({ pool: allocPool, chars: allocCharIds })); } catch (e) {}
+  try {
+    localStorage.setItem(ALLOC_LS_KEY, JSON.stringify({ pool: allocPool, chars: allocCharIds }));
+    markLocalDataChanged();
+    return true;
+  } catch (e) {
+    reportStorageFailure("保存分配器数据失败", e);
+    return false;
+  }
 }
 function loadAlloc() {
   try {
     const v = JSON.parse(localStorage.getItem(ALLOC_LS_KEY) || "null");
     if (v) { allocPool = v.pool || []; allocCharIds = v.chars || []; }
-  } catch (e) {}
+  } catch (e) { reportStorageFailure("读取分配器数据失败", e); }
 }
 
 function renderAlloc() {
@@ -3650,9 +3677,7 @@ function betterSum(a, b) {
    规模小时穷举精确最优；太大时贪心+爬山兜底。 */
 function bestSlotAssign(slotScores, compare) {
   const N = slotScores.length, M = slotScores[0].length;
-  let count = 1;
-  for (let i = 0; i < N; i++) count *= (M + 1 - i);   // 每人从 M 件里挑一件（可轮空）
-  if (count <= 150000) {
+  if (GenshinAllocation.estimateSearchStates(N, M, 150000) <= 150000) {
     let best = null, bestTotals = null;
     const assign = new Array(N).fill(-1);
     const used = new Set();
@@ -3959,9 +3984,43 @@ let fileHandle = null;            // 已连接的数据文件句柄（File Syste
 
 /* ==========================================================================
    一、数据持久化
-   localStorage 永远存一份兜底；如果连了数据文件，改动同时写入该文件。
+   localStorage 保存本机副本；如果连接了数据文件，改动也会写入该文件。
    ========================================================================== */
 const LS_KEY = "genshin-roster-data";
+let suppressLocalChangeMark = false;
+
+function markLocalDataChanged() {
+  if (suppressLocalChangeMark) return;
+  const changedAt = Date.now();
+  let markerSaved = true;
+  try {
+    localStorage.setItem("genshin-roster-lastchange", String(changedAt));
+  } catch (e) {
+    markerSaved = false;
+    reportStorageFailure("无法保存本地修改时间", e);
+  }
+  try {
+    const uid = String(localStorage.getItem("genshin-roster-accountUid") || "").trim();
+    if (/^\d{9}$/.test(uid)) {
+      const all = JSON.parse(localStorage.getItem("genshin-roster-baidu") || "{}");
+      const rec = all[uid] || {};
+      rec.local_change_ms = changedAt;
+      all[uid] = rec;
+      localStorage.setItem("genshin-roster-baidu", JSON.stringify(all));
+    }
+  } catch (e) {
+    markerSaved = false;
+    reportStorageFailure("无法保存此 UID 的云同步修改标记", e);
+  }
+  updateAppLastUpdate();
+  return markerSaved;
+}
+
+function reportStorageFailure(context, error) {
+  const detail = error && error.message ? ": " + error.message : "";
+  console.error(context, error || "");
+  if (typeof setStatus === "function") setStatus(context + detail, "error");
+}
 
 function updateAppLastUpdate() {
   const el = document.getElementById("appLastUpdate");
@@ -3981,16 +4040,91 @@ function loadLocal() {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) db = JSON.parse(raw);
-  } catch (e) { console.warn("读取本地数据失败", e); }
+  } catch (e) { reportStorageFailure("读取本地数据失败", e); }
 }
 
-function saveAll() {
-  // 1) 先存 localStorage（立即、同步、永远有效）
-  try { localStorage.setItem(LS_KEY, JSON.stringify(db)); } catch (e) {}
-  try { localStorage.setItem("genshin-roster-lastchange", String(Date.now())); } catch (e) {}
-  updateAppLastUpdate();
-  // 2) 再写数据文件（如果有连接）
+function createBackupData() {
+  const roster = { ...db };
+  delete roster.allocPool;
+  delete roster.allocCharIds;
+  return GenshinBackup.createBackupEnvelope(
+    roster,
+    { pool: allocPool, charIds: allocCharIds },
+    afData
+  );
+}
+
+function applyBackupData(input, options = {}) {
+  const parsed = GenshinBackup.parseBackupPayload(input);
+  if (options.snapshotBefore && !snapshotBackup(true, options.snapshotLabel)) {
+    throw new Error("无法保存覆盖前的本机备份；为避免数据丢失，本次操作已取消");
+  }
+
+  const previous = { db, allocPool, allocCharIds, afData };
+  const storageKeys = [LS_KEY, ALLOC_LS_KEY, AF_LS_KEY];
+  const previousStorage = {};
+  try {
+    storageKeys.forEach(key => { previousStorage[key] = localStorage.getItem(key); });
+  } catch (e) {
+    throw new Error("无法读取覆盖前的本机数据；本次操作已取消");
+  }
+
+  const previousSuppress = suppressLocalChangeMark;
+  suppressLocalChangeMark = true;
+  try {
+    db = parsed.roster;
+    if (options.accountUid && /^\d{9}$/.test(options.accountUid)) {
+      db.accountUid = options.accountUid;
+    }
+    if (parsed.allocator) {
+      allocPool = parsed.allocator.pool;
+      if (Array.isArray(parsed.allocator.charIds)) {
+        allocCharIds = parsed.allocator.charIds;
+      }
+    }
+    if (parsed.artifactFilter) {
+      afData = parsed.artifactFilter;
+    }
+    if (!saveAll(false, false)) throw new Error("角色数据保存失败");
+    if (parsed.allocator && !saveAlloc()) throw new Error("分配器数据保存失败");
+    if (parsed.artifactFilter && !afSave()) throw new Error("圣遗物筛选数据保存失败");
+  } catch (e) {
+    db = previous.db;
+    allocPool = previous.allocPool;
+    allocCharIds = previous.allocCharIds;
+    afData = previous.afData;
+    storageKeys.forEach(key => {
+      try {
+        if (previousStorage[key] === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previousStorage[key]);
+      } catch (restoreError) {
+        reportStorageFailure("恢复覆盖前数据失败", restoreError);
+      }
+    });
+    throw e;
+  } finally {
+    suppressLocalChangeMark = previousSuppress;
+  }
+  if (options.markChanged !== false) markLocalDataChanged();
   if (fileHandle) writeFile().catch(err => setStatus("写入文件失败：" + err.message, "error"));
+  render();
+  refreshDatalists();
+  if (typeof afRender === "function") afRender();
+  return parsed.legacy;
+}
+
+function saveAll(markChanged = true, writeConnectedFile = true) {
+  let saved = true;
+  try { localStorage.setItem(LS_KEY, JSON.stringify(db)); }
+  catch (e) {
+    saved = false;
+    reportStorageFailure("保存角色数据失败", e);
+  }
+  if (saved && markChanged) markLocalDataChanged();
+  // 2) 再写数据文件（如果有连接）
+  if (writeConnectedFile && fileHandle)
+    writeFile().catch(err => setStatus("写入数据文件失败：" + err.message, "error"));
+  return saved;
 }
 
 /* ---------- 自动备份：每次打开网页时留存一份快照（保留最近5份） ----------
@@ -3998,28 +4132,51 @@ function saveAll() {
    状态，恢复不回来。按"打开时"留存，恢复到的是你上次打开时的样子，
    正好可以撤销上一次会话里的误操作。 */
 const BK_KEY = "genshin-roster-backups";
-function snapshotBackup() {
+function saveBackupSnapshot(data, label, force) {
   try {
     const arr = JSON.parse(localStorage.getItem(BK_KEY) || "[]");
-    const current = JSON.stringify(db);
+    const current = data || JSON.stringify(createBackupData());
     const last = arr[arr.length - 1];
-    if (last && last.data === current) return;   // 与上一份相同，不重复占位
-    arr.push({ at: Date.now(), data: current, count: db.characters.length });
+    if (!force && last && last.data === current) return true;
+    const parsed = GenshinBackup.parseBackupPayload(current);
+    arr.push({
+      at: Date.now(),
+      data: current,
+      count: parsed.roster.characters.length,
+      label: label || "自动快照"
+    });
     while (arr.length > 5) arr.shift();
     localStorage.setItem(BK_KEY, JSON.stringify(arr));
-  } catch (e) { /* 存不下就算了 */ }
+    return true;
+  } catch (e) {
+    reportStorageFailure("保存本地自动备份失败", e);
+  }
+  return false;
+}
+
+function snapshotBackup(force = false, label = "打开时自动快照") {
+  return saveBackupSnapshot(null, label, force);
+}
+
+function snapshotConflictBackup(content, label) {
+  return saveBackupSnapshot(content, label, true);
 }
 
 function renderBackupList() {
   let arr = [];
-  try { arr = JSON.parse(localStorage.getItem(BK_KEY) || "[]"); } catch (e) {}
   const box = document.getElementById("bk_list");
+  try { arr = JSON.parse(localStorage.getItem(BK_KEY) || "[]"); }
+  catch (e) {
+    reportStorageFailure("读取本地自动备份失败", e);
+    box.innerHTML = `<div class="bk-item">读取备份失败，无法显示本机快照</div>`;
+    return;
+  }
   if (arr.length === 0) { box.innerHTML = `<div class="bk-item">还没有备份（改动数据后自动生成）</div>`; return; }
   box.innerHTML = arr.slice().reverse().map((b, ri) => {
     const i = arr.length - 1 - ri;
     return `<div class="bk-item">
       <span class="bk-time">${new Date(b.at).toLocaleString()}</span>
-      <span class="bk-count">${b.count} 个角色</span>
+      <span class="bk-count">${b.count} 个角色${b.label ? " · " + escapeHtml(b.label) : ""}</span>
       <button onclick="restoreBackup(${i})">恢复</button>
     </div>`;
   }).join("");
@@ -4028,24 +4185,28 @@ function renderBackupList() {
 function restoreBackup(i) {
   try {
     const arr = JSON.parse(localStorage.getItem(BK_KEY) || "[]");
-    const parsed = JSON.parse(arr[i].data);
-    if (!parsed || !Array.isArray(parsed.characters)) throw new Error("快照损坏");
+    if (!arr[i]) throw new Error("找不到这份快照");
+    const parsed = GenshinBackup.parseBackupPayload(arr[i].data);
     if (!confirm("确定用 " + new Date(arr[i].at).toLocaleString() + " 的备份覆盖当前数据吗？")) return;
-    db = parsed;
-    saveAll(); render(); refreshDatalists();
+    const legacy = applyBackupData(arr[i].data, {
+      snapshotBefore: true,
+      snapshotLabel: "恢复前本机数据"
+    });
     document.getElementById("backupDialog").close();
-    alert("已恢复：" + db.characters.length + " 个角色");
+    alert("已恢复：" + db.characters.length + " 个角色" +
+      (legacy ? "。这是旧版备份，缺失的分配器/筛选数据已保留本机现有内容。" : ""));
   } catch (e) { alert("恢复失败：" + e.message); }
 }
 
 async function writeFile() {
   const writable = await fileHandle.createWritable();
-  await writable.write(JSON.stringify(db, null, 2));
+  await writable.write(JSON.stringify(createBackupData(), null, 2));
   await writable.close();
 }
 
 function setStatus(text, cls) {
   const el = document.getElementById("storageStatus");
+  if (!el) return;
   el.textContent = text;
   el.className = cls || "";
 }
@@ -4064,7 +4225,9 @@ async function connectFile() {
     await writeFile();
     await saveHandle(fileHandle);
     setStatus("已连接：" + fileHandle.name + "，改动自动保存", "connected");
-  } catch (e) { /* 用户取消选择，不算错误 */ }
+  } catch (e) {
+    if (e.name !== "AbortError") reportStorageFailure("连接数据文件失败", e);
+  }
 }
 
 /* 文件句柄存 IndexedDB，下次打开页面还记得连过哪个文件 */
@@ -4103,19 +4266,25 @@ async function restoreHandle() {
           // 授权后：以文件里的内容为准（它是最新的云盘版本）
           try {
             const file = await h.getFile();
-            const parsed = JSON.parse(await file.text());
-            if (parsed && parsed.characters) { db = parsed; render(); }
-          } catch (e) {}
-          setStatus("已连接：" + h.name + "，改动自动保存", "connected");
+            const legacy = applyBackupData(await file.text(), {
+              snapshotBefore: true,
+              snapshotLabel: "连接数据文件前本机数据"
+            });
+            setStatus(legacy
+              ? "已连接：" + h.name + "；旧版文件缺少的分配器/筛选数据已保留本机内容"
+              : "已连接：" + h.name + "，改动自动保存", "connected");
+          } catch (e) {
+            setStatus("读取数据文件失败：" + e.message, "error");
+          }
         }
       };
     }
-  } catch (e) { /* IndexedDB 不可用，忽略 */ }
+  } catch (e) { reportStorageFailure("恢复数据文件连接失败", e); }
 }
 
 /* ---------- 导出 / 导入备份 ---------- */
 function exportBackup() {
-  const blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(createBackupData(), null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "genshin-roster-backup-" + new Date().toISOString().slice(0, 10) + ".json";
@@ -4128,11 +4297,15 @@ async function importBackup() {
   input.accept = ".json,application/json";
   input.onchange = async () => {
     try {
-      const parsed = JSON.parse(await input.files[0].text());
-      if (!parsed || !Array.isArray(parsed.characters)) throw new Error("文件格式不对");
-      db = parsed;
-      saveAll(); render(); refreshDatalists();
-      alert("导入成功，共 " + db.characters.length + " 条记录");
+      const contents = await input.files[0].text();
+      const parsed = GenshinBackup.parseBackupPayload(contents);
+      if (!confirm("导入备份将替换当前角色和抽卡数据；完整备份还会替换分配器及圣遗物筛选数据。将先保留一份当前数据快照。继续吗？")) return;
+      const legacy = applyBackupData(contents, {
+        snapshotBefore: true,
+        snapshotLabel: "导入前本机数据"
+      });
+      alert("导入成功，共 " + db.characters.length + " 条角色记录" +
+        (legacy ? "。这是旧版备份，缺失的分配器/筛选数据已保留本机现有内容。" : ""));
     } catch (e) { alert("导入失败：" + e.message); }
   };
   input.click();
@@ -5095,14 +5268,61 @@ function init() {
   if (typeof baiduStatusCheck === "function") baiduStatusCheck();
   /* ===== 云端同步（百度网盘）：状态检查 / 决策 / 拉取 / 推送 ===== */
   const BAIDU_LS = "genshin-roster-baidu";
-  function baiduRec() { try { return JSON.parse(localStorage.getItem(BAIDU_LS) || "{}"); } catch (e) { return {}; } }
-  function baiduSaveRec(r) { try { localStorage.setItem(BAIDU_LS, JSON.stringify(r)); } catch (e) {} }
+  function activeAccountUid() {
+    try { return String(localStorage.getItem("genshin-roster-accountUid") || "").trim(); } catch (e) { return ""; }
+  }
+  function setActiveAccountUid(uid) {
+    try {
+      const previousDbUid = String(db.accountUid || "").trim();
+      localStorage.setItem("genshin-roster-accountUid", uid);
+      const rec = baiduRec();
+      if (!Object.prototype.hasOwnProperty.call(rec, "local_change_ms") && previousDbUid === uid) {
+        const previousChange = Number(localStorage.getItem("genshin-roster-lastchange") || 0);
+        if (previousChange > 0) {
+          rec.local_change_ms = previousChange;
+          baiduSaveRec(rec);
+        }
+      }
+      db.accountUid = uid;
+      saveAll(false);
+    } catch (e) {}
+  }
+  function ensureLocalChangeMarker(uid) {
+    const rec = baiduRec();
+    if (!Object.prototype.hasOwnProperty.call(rec, "local_change_ms") &&
+        String(db.accountUid || "").trim() === uid) {
+      const previousChange = Number(localStorage.getItem("genshin-roster-lastchange") || 0);
+      if (previousChange > 0) {
+        rec.local_change_ms = previousChange;
+        baiduSaveRec(rec);
+      }
+    }
+    return rec;
+  }
+  function baiduRec() {
+    const uid = activeAccountUid();
+    try {
+      const all = JSON.parse(localStorage.getItem(BAIDU_LS) || "{}");
+      return uid ? (all[uid] || {}) : all;
+    } catch (e) { return {}; }
+  }
+  function baiduSaveRec(r) {
+    const uid = activeAccountUid();
+    try {
+      const all = uid ? (JSON.parse(localStorage.getItem(BAIDU_LS) || "{}") || {}) : null;
+      if (uid) { all[uid] = r; localStorage.setItem(BAIDU_LS, JSON.stringify(all)); }
+      else localStorage.setItem(BAIDU_LS, JSON.stringify(r));
+    } catch (e) {}
+  }
   async function baiduStatusCheck() {
     const stBox = document.getElementById("baiduStatus");
     const authArea = document.getElementById("baiduAuthArea");
     const syncArea = document.getElementById("baiduSyncArea");
     try {
       const st = await fetch("/baidu/status").then(r => r.json());
+      const activeUid = activeAccountUid();
+      const uidLabel = document.getElementById("baiduActiveUid");
+      if (uidLabel) uidLabel.textContent = activeUid || "未绑定";
       const keyHint = document.getElementById("baiduKeyHint");
       if (keyHint) keyHint.textContent = st.hasKey ? `当前 Key：${st.appKey} / ${st.secretKey}` : "尚未配置 Key";
       if (!st.hasKey) { stBox.textContent = "尚未配置百度同步 Key，请在此处保存"; authArea.style.display = "none"; syncArea.style.display = "none"; return false; }
@@ -5141,71 +5361,89 @@ function init() {
     await baiduStatusCheck();
   };
   async function baiduPullContent() {
-    const j = await fetch("/baidu/pull").then(r => r.json());
+    const uid = activeAccountUid();
+    const j = await fetch("/baidu/pull?uid=" + encodeURIComponent(uid)).then(r => r.json());
     if (!j.ok) throw new Error(j.error || "拉取失败");
     return { content: j.content, mtime: j.mtime };
   }
   async function baiduPushContent() {
-    const j = await fetch("/baidu/push", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ content: JSON.stringify(db, null, 2) }) }).then(r => r.json());
+    const uid = activeAccountUid();
+    const j = await fetch("/baidu/push", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ uid, content: JSON.stringify(createBackupData(), null, 2) }) }).then(r => r.json());
     if (!j.ok) throw new Error(j.error || "上传失败");
-    const rec = baiduRec(); rec.last_mtime = j.mtime; baiduSaveRec(rec);
+    const rec = baiduRec();
+    rec.last_mtime = Number(j.mtime);
+    rec.local_change_ms = 0;
+    baiduSaveRec(rec);
     await baiduStatusCheck();
     return j.mtime;
   }
   function baiduApplyImport(content) {
-    const parsed = JSON.parse(content);
-    if (!parsed || !Array.isArray(parsed.characters)) throw new Error("云端备份格式不对");
-    db = parsed;
-    if (Array.isArray(parsed.allocPool)) { allocPool = parsed.allocPool; saveAlloc(); }
-    saveAll(); render(); refreshDatalists();
+    return applyBackupData(content, {
+      accountUid: activeAccountUid(),
+      snapshotBefore: true,
+      snapshotLabel: "云端覆盖前本机数据",
+      markChanged: false
+    });
   }
   function requireBackupApply(content) {
-    const parsed = JSON.parse(content);
-    if (!parsed || !Array.isArray(parsed.characters)) throw new Error("云端备份格式不对");
-    db = parsed;
-    if (Array.isArray(parsed.allocPool)) { allocPool = parsed.allocPool; saveAlloc(); }
-    saveAll(); render(); refreshDatalists();
+    return baiduApplyImport(content);
   }
   async function baiduSyncNow(silent) {
     const stBox = document.getElementById("baiduStatus");
     try {
-      const info = await fetch("/baidu/cloud-info").then(r => r.json());
+      const uid = activeAccountUid();
+      if (!/^\d{9}$/.test(uid)) {
+        stBox.textContent = "请先在「UID 同步」中输入 9 位 UID，再使用云备份";
+        return "unbound";
+      }
+      const info = await fetch("/baidu/cloud-info?uid=" + encodeURIComponent(uid)).then(r => r.json());
       if (!info.ok) throw new Error(info.error);
-      const rec = baiduRec();
+      const rec = ensureLocalChangeMarker(uid);
       const last = rec.last_mtime || 0;
-      const lastChange = Number(localStorage.getItem("genshin-roster-lastchange") || 0);
-      const mtime = info.mtime || 0;
+      const localChangeMs = Number(rec.local_change_ms || 0);
+      if (typeof info.exists !== "boolean") throw new Error("本地助手版本过旧或云端状态不完整，请重启助手后重试");
+      if (info.exists && (!Number.isFinite(Number(info.mtime)) || Number(info.mtime) <= 0))
+        throw new Error("云端备份存在，但更新时间无效；为避免覆盖数据，本次同步已停止");
+      const mtime = info.exists ? Number(info.mtime) : 0;
       const fmt = (t) => new Date(t * 1000).toLocaleString();
-      if (!mtime) {
+      const decision = GenshinSyncPolicy.decideCloudSync({
+        cloudExists: info.exists,
+        cloudMtimeSeconds: mtime,
+        lastSyncedMtimeSeconds: Number(last),
+        localChangeMs
+      });
+      if (decision === "push") {
         const mt = await baiduPushContent();
-        stBox.textContent = "☁ 已上传当前数据到云端（" + fmt(mt) + "）";
+        stBox.textContent = !info.exists
+          ? "☁ 已上传当前数据到云端（" + fmt(mt) + "）"
+          : "☁ 本地改动已上传云端（" + fmt(mt) + "）";
         return "pushed";
       }
-      if (mtime > last && lastChange > mtime) {
+      if (decision === "conflict") {
         const useCloud = silent ? true :
-          await askConfirm("云端和本地都有改动（冲突）。云端备份：" + fmt(mtime) + "；本地最后改动：" + fmt(lastChange / 1000) + "。【确定】= 采用云端覆盖本地；【取消】= 用本地覆盖云端（被覆盖的一方会存成助手目录里的冲突备份，不丢数据）");
+          await askConfirm("云端和本地都有改动（冲突）。云端备份：" + fmt(mtime) + "；本地最后改动：" + fmt(localChangeMs / 1000) + "。【确定】= 采用云端覆盖本地；【取消】= 用本地覆盖云端。被覆盖的数据会先存到本机自动备份；若备份失败，本次覆盖会取消。");
         if (useCloud) {
           const p = await baiduPullContent();
-          requireBackupApply(p.content);
-          rec.last_mtime = p.mtime; baiduSaveRec(rec);
-          stBox.textContent = "☁ 已拉取云端（" + fmt(p.mtime) + "），本地旧数据已存为冲突备份";
+          const legacy = requireBackupApply(p.content);
+          rec.last_mtime = Number(p.mtime); rec.local_change_ms = 0; baiduSaveRec(rec);
+          stBox.textContent = "☁ 已拉取云端（" + fmt(p.mtime) + "），本机旧数据已存入自动备份" +
+            (legacy ? "；旧版云备份缺少的筛选/分配数据已保留本机内容" : "");
         } else {
+          const p = await baiduPullContent();
+          if (!snapshotConflictBackup(p.content, "云端冲突备份 UID " + uid))
+            throw new Error("无法保存云端冲突备份；为避免数据丢失，本次覆盖已取消");
           const mt = await baiduPushContent();
-          stBox.textContent = "☁ 已用本地覆盖云端（" + fmt(mt) + "）";
+          stBox.textContent = "☁ 已用本地覆盖云端（" + fmt(mt) + "），云端旧数据已存入本机自动备份";
         }
         return "conflict-resolved";
       }
-      if (mtime > last) {
+      if (decision === "pull") {
         const p = await baiduPullContent();
-        baiduApplyImport(p.content);
-        rec.last_mtime = p.mtime; baiduSaveRec(rec);
+        const legacy = baiduApplyImport(p.content);
+        rec.last_mtime = Number(p.mtime); rec.local_change_ms = 0; baiduSaveRec(rec);
         stBox.textContent = "☁ 已从云端拉取（" + fmt(p.mtime) + "）并应用到本页";
+        if (legacy) stBox.textContent += "；旧版云备份缺少的筛选/分配数据已保留本机内容";
         return "pulled";
-      }
-      if (lastChange > mtime) {
-        const mt = await baiduPushContent();
-        stBox.textContent = "☁ 本地改动已上传云端（" + fmt(mt) + "）";
-        return "pushed";
       }
       stBox.textContent = "☁ 数据已是最新（云端 " + fmt(mtime) + "）";
       return "none";
@@ -5354,10 +5592,18 @@ function init() {
     const st = document.getElementById("mhyStatus");
     const uid = document.getElementById("syncUid").value.trim();
     if (!/^\d{9}$/.test(uid)) { st.textContent = "请输入 9 位数字 UID"; return; }
+    setActiveAccountUid(uid);
     st.textContent = "正在从 Enka 展柜拉取（多线路，最长约 1 分钟）……";
     const btn = document.getElementById("btnUidSync");
     btn.disabled = true;
     try {
+      try {
+        const stBaidu = await fetch("/baidu/status").then(r => r.json());
+        if (stBaidu.hasKey && stBaidu.authorized) {
+          st.textContent = "正在拉取该 UID 的百度云备份……";
+          await baiduSyncNow(true);
+        }
+      } catch (e) {}
       const refresh = document.getElementById("syncRefresh").checked ? "&refresh=1" : "";
       const data = await fetch("/uid/sync?uid=" + encodeURIComponent(uid) + refresh,
         { signal: AbortSignal.timeout(90000) }).then(r => r.json());
@@ -5367,7 +5613,15 @@ function init() {
         filter: document.getElementById("syncToFilter").checked
       };
       const ok = await applySyncData(data, opts);
-      st.textContent = ok ? "✅ 展柜同步完成（数据缓存 6 小时，重复同步秒回）" : "已取消";
+      if (ok) {
+        try {
+          const stBaidu = await fetch("/baidu/status").then(r => r.json());
+          if (stBaidu.hasKey && stBaidu.authorized) await baiduPushContent();
+        } catch (e) {}
+        st.textContent = "✅ 展柜同步完成（该 UID 的云备份已更新；数据缓存 6 小时）";
+      } else {
+        st.textContent = "已取消";
+      }
     } catch (e) { st.textContent = "❌ " + e.message; }
     finally { btn.disabled = false; }
   };
@@ -5428,6 +5682,14 @@ function init() {
   });
 
   loadLocal();
+  if (!activeAccountUid() && /^\d{9}$/.test(String(db.accountUid || ""))) {
+    setActiveAccountUid(String(db.accountUid));
+  }
+  const boundUid = activeAccountUid();
+  if (boundUid) {
+    const uidInput = document.getElementById("syncUid");
+    if (uidInput) uidInput.value = boundUid;
+  }
   loadSavedLib();     // 恢复之前在线更新过的角色库（要在建下拉列表之前）
   try { sortMode = localStorage.getItem("genshin-roster-sort") === "old" ? "old" : "new"; } catch (e) {}
   refreshDatalists();
@@ -5467,6 +5729,27 @@ document.addEventListener("DOMContentLoaded", init);
   /* ===== 抽卡记录：渲染 / 同步 / 统计 ===== */
   const GACHA_POOL_NAMES = { 301: "角色活动祈愿", 302: "武器活动祈愿", 200: "常驻祈愿", 500: "集录祈愿", 100: "新手祈愿" };
   function gachaRecords() { return (db.gachaWishes && db.gachaWishes.records) || []; }
+  function gachaTimeKey(r) {
+    if (Number.isFinite(Number(r.time_epoch)) && Number(r.time_epoch) > 0) return Number(r.time_epoch);
+    if (!r.time) return 0;
+    const normalized = String(r.time).replace(/年|月/g, "-").replace(/日/g, "").replace(/T/g, " ").trim();
+    const parsed = Date.parse(normalized);
+    return Number.isFinite(parsed) ? parsed / 1000 : 0;
+  }
+  function gachaSortAsc(a, b) {
+    const byTime = gachaTimeKey(a) - gachaTimeKey(b);
+    if (byTime) return byTime;
+    const bySource = Number(a.source_index || 0) - Number(b.source_index || 0);
+    if (bySource) return bySource;
+    const ai = /^\d+$/.test(String(a.id)) ? Number(a.id) : 0;
+    const bi = /^\d+$/.test(String(b.id)) ? Number(b.id) : 0;
+    return ai - bi;
+  }
+  function gachaDisplayDate(value) {
+    const time = String(value || "").trim();
+    const match = time.match(/^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日)/);
+    return match ? match[1] : time;
+  }
   function gachaRender() {
     const recs = gachaRecords();
     const sel = document.getElementById("gachaPoolFilter");
@@ -5477,53 +5760,67 @@ document.addEventListener("DOMContentLoaded", init);
     if (pools.map(String).includes(cur)) sel.value = cur;
     const statsBox = document.getElementById("gachaStats");
     const tableBox = document.getElementById("gachaTableArea");
-    if (!recs.length) {
-      statsBox.innerHTML = '<div class="hint">还没有抽卡记录。点「🎴 从游戏同步」拉取：需要在本机装有原神，并先在游戏里打开一次「祈愿历史记录」页面（授权码约 24 小时有效）。</div>';
-      tableBox.innerHTML = "";
-      return;
-    }
     const byPool = {};
     for (const r of recs) (byPool[r.gacha_type] = byPool[r.gacha_type] || []).push(r);
     const pityOf = {};
-    let cards = "", total5 = 0;
-    for (const p of Object.keys(byPool).map(Number).sort((a, b) => a - b)) {
-      const list = byPool[p].slice().sort((a, b) => Number(a.id) - Number(b.id));
-      let pity = 0, five = 0, sum = 0;
+    let poolCards = "", total5 = 0;
+    const requiredPools = [200, 301, 302, 500];
+    const extraPools = Object.keys(byPool).map(Number).filter(p => !requiredPools.includes(p)).sort((a, b) => a - b);
+    for (const p of requiredPools.concat(extraPools)) {
+      const list = (byPool[p] || []).slice().sort(gachaSortAsc);
+      let pity = 0, five = 0, four = 0, three = 0, sum = 0;
       for (const r of list) {
         pity++;
         pityOf[r.id] = pity;
         if (Number(r.rank_type) === 5) { five++; sum += pity; pity = 0; }
+        else if (Number(r.rank_type) === 4) four++;
+        else if (Number(r.rank_type) === 3) three++;
       }
       total5 += five;
       const avg = five ? (sum / five).toFixed(1) : "—";
       const nm = GACHA_POOL_NAMES[p] || p;
-      const fiveNames = list.filter(r => Number(r.rank_type) === 5).map(r => r.name);
-      cards += '<div title="五星：' + escapeHtml(fiveNames.join("、")) + '" style="background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:170px;">' +
-        '<b>' + nm + '</b><br><span style="font-size:12px;color:var(--muted);">总抽数 ' + list.length + '｜五星 ' + five + '</span><br>' +
-        '<span style="font-size:13px;">平均 ' + avg + ' 抽一金｜当前保底 <b>' + pity + '</b></span></div>';
+      const fiveRows = list.filter(r => Number(r.rank_type) === 5).reverse().map(r =>
+        '<div class="gacha-five-item"><span class="gacha-five-name">★ ' + escapeHtml(r.name) +
+        (r.time ? ' <span class="hint">' + escapeHtml(gachaDisplayDate(r.time)) + '</span>' : '') +
+        '</span><span class="gacha-five-pity">第 ' + pityOf[r.id] + ' 抽</span></div>'
+      ).join("");
+      poolCards += '<section class="gacha-pool-card"><h3>' + escapeHtml(nm) + '</h3>' +
+        '<div class="gacha-pool-meta">共 ' + list.length + ' 抽 · 五星 ' + five + ' · 四星 ' + four + ' · 三星 ' + three +
+        '<br>平均 ' + avg + ' 抽出五星 · 当前保底 ' + pity + '</div>' +
+        '<div class="gacha-five-list">' + (fiveRows || '<span class="hint">暂无五星记录</span>') + '</div></section>';
     }
-    statsBox.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;">' +
-      '<div style="background:var(--card);border:1px solid var(--accent);border-radius:8px;padding:8px 12px;min-width:150px;">' +
-      '<b>合计</b><br><span style="font-size:12px;color:var(--muted);">总抽数 ' + recs.length + '</span><br>' +
-      '<span style="font-size:13px;">五星 <b>' + total5 + '</b> 个</span></div>' + cards + '</div>';
+    statsBox.innerHTML = '<div style="margin:4px 2px 8px;font-size:13px;">全部卡池合计：<b>' +
+      recs.length + '</b> 抽，五星 <b>' + total5 + '</b> 个</div>' +
+      '<div class="gacha-pool-grid">' + poolCards + '</div>';
+    if (!recs.length) {
+      tableBox.innerHTML = '<div class="hint">还没有抽卡记录。点「🎴 从游戏同步」或导入 Excel/CSV 添加记录。</div>';
+      return;
+    }
     const pf = sel.value;
-    let list = recs.slice().sort((a, b) => Number(b.id) - Number(a.id));
+    let list = recs.slice().sort((a, b) => gachaSortAsc(b, a));
     if (pf) list = list.filter(r => String(r.gacha_type) === pf);
+    if (document.getElementById("gachaHideThree").checked) list = list.filter(r => Number(r.rank_type) !== 3);
     const star = (n) => '<span style="color:' + (Number(n) === 5 ? "#d4af37" : "#a87bd6") + ';">' + "★".repeat(Number(n)) + '</span>';
     const trs = list.map(r => '<tr><td>' + (pityOf[r.id] ?? "—") + '</td><td>' + escapeHtml(r.time) + '</td><td>' +
       (GACHA_POOL_NAMES[r.gacha_type] || r.gacha_type) + '</td><td>' + escapeHtml(r.name) + '</td><td>' + star(r.rank_type) + '</td></tr>').join("");
     tableBox.innerHTML = '<table><thead><tr><th title="这一抽是该池距离上一金（或至今）的第几抽">保底计数</th><th>时间</th><th>卡池</th><th>物品</th><th>星级</th></tr></thead><tbody>' + trs + '</tbody></table>';
   }
   document.getElementById("gachaPoolFilter").addEventListener("change", gachaRender);
+  const gachaHideThree = document.getElementById("gachaHideThree");
+  try { gachaHideThree.checked = localStorage.getItem("genshin-roster-hide-gacha-three") === "1"; } catch (e) {}
+  gachaHideThree.addEventListener("change", () => {
+    try { localStorage.setItem("genshin-roster-hide-gacha-three", gachaHideThree.checked ? "1" : "0"); } catch (e) {}
+    gachaRender();
+  });
   document.getElementById("btnGachaCsv").onclick = () => {
-    const recs = gachaRecords().slice().sort((a, b) => Number(a.id) - Number(b.id));
+    const recs = gachaRecords().slice().sort(gachaSortAsc);
     const esc = (x) => '"' + String(x ?? "").replace(/"/g, '""') + '"';
     const byPool = {};
     recs.forEach(r => (byPool[r.gacha_type] = byPool[r.gacha_type] || []).push(r));
     const pityOf = {};
     for (const p of Object.keys(byPool)) {
       let pity = 0;
-      byPool[p].sort((a, b) => Number(a.id) - Number(b.id)).forEach(r => { pity++; pityOf[r.id] = pity; if (Number(r.rank_type) === 5) pity = 0; });
+      byPool[p].sort(gachaSortAsc).forEach(r => { pity++; pityOf[r.id] = pity; if (Number(r.rank_type) === 5) pity = 0; });
     }
     const out = ['"时间","卡池","物品","星级","保底计数"'].concat(recs.map(r =>
       [esc(r.time), esc(GACHA_POOL_NAMES[r.gacha_type] || r.gacha_type), esc(r.name), esc(r.rank_type), pityOf[r.id] ?? ""].join(",")));
@@ -5541,6 +5838,8 @@ document.addEventListener("DOMContentLoaded", init);
     const st = document.getElementById("gachaStatus");
     try {
       if (/\.xls$/i.test(file.name)) throw new Error("暂不支持旧版 .xls，请先在 Excel 中另存为 .xlsx 或 CSV");
+      const helper = await fetch("/ping", { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (!helper || !helper.helper) throw new Error("本地助手未运行，请双击“原神养成记录助手.exe”后重新导入");
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
@@ -5548,25 +5847,38 @@ document.addEventListener("DOMContentLoaded", init);
         reader.readAsDataURL(file);
       });
       st.textContent = "正在解析导入文件……";
-      const j = await fetch("/gacha/import", {
+      const resp = await fetch("/gacha/import", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ filename: file.name, data })
-      }).then(r => r.json());
+      });
+      if (!resp.ok) throw new Error("助手拒绝了导入请求（HTTP " + resp.status + "）");
+      const j = await resp.json();
       if (!j.ok) throw new Error(j.error || "导入失败");
       const exist = new Map(gachaRecords().map(r => [String(r.id), r]));
-      let added = 0;
+      let added = 0, corrected = 0;
       for (const r of j.records) {
-        if (!exist.has(String(r.id))) {
-          exist.set(String(r.id), r);
+        const incoming = { ...r };
+        const legacyId = String(incoming.legacy_id || "");
+        delete incoming.legacy_id;
+        const id = String(incoming.id);
+        if (legacyId && exist.has(legacyId)) {
+          exist.delete(legacyId);
+          exist.set(id, incoming);
+          corrected++;
+        } else if (!exist.has(id)) {
+          exist.set(id, incoming);
           added++;
         }
       }
-      db.gachaWishes = { records: [...exist.values()].sort((a, b) => Number(a.id) - Number(b.id)) };
+      db.gachaWishes = { records: [...exist.values()].sort(gachaSortAsc) };
       saveAll(); gachaRender();
-      st.textContent = `✅ 导入完成：文件包含 ${j.records.length} 条，新增 ${added} 条`;
+      st.textContent = `✅ 导入完成：文件包含 ${j.records.length} 条，新增 ${added} 条，修正旧分类 ${corrected} 条`;
     } catch (err) {
-      st.innerHTML = '<span style="color:var(--warn-red);">' + escapeHtml(err.message) + '</span>';
+      const msg = /failed to fetch|load failed/i.test(String(err.message))
+        ? "本地助手连接中断，请重新双击“原神养成记录助手.exe”后再导入"
+        : String(err.message);
+      st.innerHTML = '<span style="color:var(--warn-red);">' + escapeHtml(msg) + '</span>';
     } finally {
       e.target.value = "";
     }
@@ -5587,7 +5899,7 @@ document.addEventListener("DOMContentLoaded", init);
         if (!p.records) throw new Error(p.error || "未获取到记录");
         const exist = new Set(gachaRecords().map(r => r.id));
         const newOnes = p.records.filter(r => !exist.has(r.id));
-        db.gachaWishes = { records: gachaRecords().concat(newOnes).sort((a, b) => Number(a.id) - Number(b.id)) };
+        db.gachaWishes = { records: gachaRecords().concat(newOnes).sort(gachaSortAsc) };
         saveAll(); gachaRender();
         st.textContent = "✅ 同步完成：接口返回 " + p.records.length + " 条，新增 " + newOnes.length + " 条";
         break;
@@ -6344,15 +6656,20 @@ function afMatchSet(tok) {
 
 /* ---------------- 存取 ---------------- */
 function afSave() {
-  try { localStorage.setItem(AF_LS_KEY, JSON.stringify(afData)); } catch (e) {}
-  try { localStorage.setItem("genshin-roster-lastchange", String(Date.now())); } catch (e) {}
-  if (typeof updateAppLastUpdate === "function") updateAppLastUpdate();
+  try {
+    localStorage.setItem(AF_LS_KEY, JSON.stringify(afData));
+    markLocalDataChanged();
+    return true;
+  } catch (e) {
+    reportStorageFailure("保存圣遗物筛选数据失败", e);
+    return false;
+  }
 }
 function afLoad() {
   try {
     const v = JSON.parse(localStorage.getItem(AF_LS_KEY) || "null");
     if (v && Array.isArray(v.list)) afData = { list: v.list, recycle: v.recycle || [] };
-  } catch (e) {}
+  } catch (e) { reportStorageFailure("读取圣遗物筛选数据失败", e); }
 }
 
 /* ---------------- 粘贴解析 ----------------

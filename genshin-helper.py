@@ -23,6 +23,8 @@ import json
 import re
 import os
 import csv
+import datetime
+import posixpath
 import subprocess
 import sys
 import threading
@@ -363,10 +365,16 @@ def baidu_app_dirs(token):
     return [x["path"] for x in (r.get("list") or []) if x.get("isdir")]
 
 
-def baidu_find_cloud_backup(token):
+def baidu_backup_name(uid=""):
+    uid = re.sub(r"\D", "", str(uid or "")).strip()
+    return f"genshin-roster-backup-{uid}.json" if len(uid) == 9 else CLOUD_BACKUP_NAME
+
+
+def baidu_find_cloud_backup(token, uid=""):
     """定位云端备份文件 → (path, server_mtime) 或 (None, None)。
-       优先直查专属目录 /apps/原神养成记录/（应用名），失败再退回全目录扫描"""
-    direct = BAIDU_CLOUD_DIR + "/" + CLOUD_BACKUP_NAME
+       直查失败时扫描应用目录；无法完整确认时抛错，避免把查询失败当作无备份。"""
+    backup_name = baidu_backup_name(uid)
+    direct = BAIDU_CLOUD_DIR + "/" + backup_name
     try:
         paths = json.dumps([direct])
         r = baidu_api_get("/xpan/filemetas?access_token=1&paths=" + urllib.parse.quote(paths) + "&dlink=0", token)
@@ -376,16 +384,21 @@ def baidu_find_cloud_backup(token):
                 return lst[0]["path"], lst[0].get("server_mtime")
     except Exception:
         pass
-    try:
-        for d in baidu_app_dirs(token):
-            try:
-                for x in baidu_api_get(f"/xpan/file?method=list&dir={urllib.parse.quote(d)}&web=1", token).get("list") or []:
-                    if not x.get("isdir") and x.get("server_filename") == CLOUD_BACKUP_NAME:
-                        return x["path"], x.get("server_mtime")
-            except Exception:
-                continue                                     # 单个目录列举失败不影响整体
-    except Exception:
-        pass
+
+    # A missing file is safe to report only after every visible app directory
+    # has been listed successfully. A partial scan must never trigger an upload.
+    for d in baidu_app_dirs(token):
+        try:
+            result = baidu_api_get(
+                f"/xpan/file?method=list&dir={urllib.parse.quote(d)}&web=1", token)
+        except Exception as e:
+            raise RuntimeError(f"无法确认百度云备份是否存在（目录 {d} 查询失败）：{e}") from e
+        if result.get("errno") != 0:
+            raise RuntimeError(
+                f"无法确认百度云备份是否存在（目录 {d} 查询失败 errno={result.get('errno')}）")
+        for item in result.get("list") or []:
+            if not item.get("isdir") and item.get("server_filename") == backup_name:
+                return item["path"], item.get("server_mtime")
     return None, None
 
 
@@ -395,13 +408,14 @@ def baidu_download(token, path):
     return urllib.request.urlopen(req, timeout=60).read()
 
 
-def baidu_upload(token, content):
+def baidu_upload(token, content, uid=""):
     """单步上传（官方"单步上传"接口，≤4MB 文件专用，覆盖写）到 /apps/专属目录。返回 server_mtime。
        注意：不能用三步式 precreate/superfile/create（实测会踩 IDC 路由 403/-11015、internal error 等坑）"""
-    target = BAIDU_CLOUD_DIR + "/" + CLOUD_BACKUP_NAME
+    backup_name = baidu_backup_name(uid)
+    target = BAIDU_CLOUD_DIR + "/" + backup_name
     path_q = urllib.parse.quote(target)
     boundary = "----genshinroster" + str(int(time.time() * 1000))
-    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{CLOUD_BACKUP_NAME}\"\r\n"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{backup_name}\"\r\n"
             f"Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
     url = (f"{BAIDU_API}/xpan/file?method=upload&access_token={token}"
            f"&path={path_q}&ondup=overwrite")                      # ondup=overwrite：冲突覆盖，不产生副本
@@ -556,48 +570,60 @@ def gacha_save_path(path):
 
 
 def gacha_parse_xlsx(raw):
-    """读取 XLSX 第一张工作表，不依赖第三方 Excel 库。"""
+    """读取 XLSX 的所有工作表，返回 [(工作表名, 行数据)]。"""
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             shared = []
+            ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
             try:
                 root = ET.fromstring(z.read("xl/sharedStrings.xml"))
-                ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
                 for si in root.findall("m:si", ns):
                     text = "".join(t.text or "" for t in si.iter("{%s}t" % ns["m"]))
                     shared.append(text)
             except Exception:
                 pass
-            sheet_root = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
-            ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-            rows = []
-            for row in sheet_root.findall(".//m:sheetData/m:row", ns):
-                values = {}
-                for cell in row.findall("m:c", ns):
-                    ref = cell.attrib.get("r", "")
-                    col_letters = re.match(r"[A-Z]+", ref)
-                    col = 0
-                    if col_letters:
-                        for ch in col_letters.group(0):
-                            col = col * 26 + ord(ch) - 64
-                        col -= 1
-                    kind = cell.attrib.get("t")
-                    value = ""
-                    if kind == "inlineStr":
-                        value = "".join(t.text or "" for t in cell.findall(".//m:t", ns))
-                    else:
-                        v = cell.find("m:v", ns)
-                        if v is not None:
-                            value = v.text or ""
-                            if kind == "s":
-                                try:
-                                    value = shared[int(value)]
-                                except Exception:
-                                    pass
-                    values[col] = value
-                if values:
-                    rows.append([values.get(i, "") for i in range(max(values.keys()) + 1)])
-            return rows
+            workbook = ET.fromstring(z.read("xl/workbook.xml"))
+            rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+            rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+            rel_targets = {rel.attrib.get("Id"): rel.attrib.get("Target", "")
+                           for rel in rels}
+            sheets = []
+            for sheet in workbook.findall("m:sheets/m:sheet", ns):
+                target = rel_targets.get(sheet.attrib.get(rel_ns + "id"))
+                if not target:
+                    continue
+                sheet_path = (target.lstrip("/") if target.startswith("/")
+                              else posixpath.normpath(posixpath.join("xl", target)))
+                sheet_root = ET.fromstring(z.read(sheet_path))
+                rows = []
+                for row in sheet_root.findall(".//m:sheetData/m:row", ns):
+                    values = {}
+                    for cell in row.findall("m:c", ns):
+                        ref = cell.attrib.get("r", "")
+                        col_letters = re.match(r"[A-Z]+", ref)
+                        col = 0
+                        if col_letters:
+                            for ch in col_letters.group(0):
+                                col = col * 26 + ord(ch) - 64
+                            col -= 1
+                        kind = cell.attrib.get("t")
+                        value = ""
+                        if kind == "inlineStr":
+                            value = "".join(t.text or "" for t in cell.findall(".//m:t", ns))
+                        else:
+                            v = cell.find("m:v", ns)
+                            if v is not None:
+                                value = v.text or ""
+                                if kind == "s":
+                                    try:
+                                        value = shared[int(value)]
+                                    except Exception:
+                                        pass
+                        values[col] = value
+                    if values:
+                        rows.append([values.get(i, "") for i in range(max(values.keys()) + 1)])
+                sheets.append((sheet.attrib.get("name", ""), rows))
+            return sheets
     except Exception as e:
         raise RuntimeError("无法读取 Excel .xlsx 文件：" + str(e))
 
@@ -605,65 +631,106 @@ def gacha_parse_xlsx(raw):
 def gacha_parse_import(raw, filename):
     name = filename.lower()
     if name.endswith(".xlsx"):
-        rows = gacha_parse_xlsx(raw)
+        worksheets = gacha_parse_xlsx(raw)
     else:
         text = raw.decode("utf-8-sig", "replace")
-        dialect = csv.excel_tab if "\t" in text.splitlines()[0] else csv.excel
-        rows = list(csv.reader(text.splitlines(), dialect=dialect))
-    if not rows:
-        raise RuntimeError("文件中没有数据")
+        lines = text.splitlines()
+        dialect = csv.excel_tab if lines and "\t" in lines[0] else csv.excel
+        worksheets = [("", list(csv.reader(lines, dialect=dialect)))]
 
-    pool_names = {"角色活动祈愿": 301, "武器活动祈愿": 302, "常驻祈愿": 200,
-                  "集录祈愿": 500, "新手祈愿": 100}
-    header_index = -1
-    headers = []
-    for i, row in enumerate(rows[:20]):
-        cleaned = [str(v).strip().replace('"', "") for v in row]
-        if any("时间" in v or "time" in v.lower() for v in cleaned) and any(
-            "物品" in v or "名称" in v or "name" in v.lower() or "item" in v.lower() for v in cleaned):
-            header_index = i
-            headers = cleaned
-            break
-    if header_index < 0:
-        raise RuntimeError("未找到抽卡记录表头，请使用本软件导出的 CSV，或包含“时间、卡池、物品、星级”的 Excel")
-
-    normalized = [h.lower().replace(" ", "") for h in headers]
-    def find(*names):
-        for i, h in enumerate(normalized):
-            if any(n in h for n in names):
-                return i
-        return -1
-    time_i = find("时间", "time", "date")
-    pool_i = find("卡池", "pool", "banner")
-    item_i = find("物品", "名称", "name", "item")
-    rank_i = find("星级", "rank", "rarity", "star")
+    def pool_type(value):
+        text = str(value or "").strip().lower().replace(" ", "")
+        if text in ("301", "302", "200", "500", "100"):
+            return int(text)
+        if "集录" in text or "溯光" in text:
+            return 500
+        if "武器" in text and "活动" in text:
+            return 302
+        if "角色" in text and "活动" in text:
+            return 301
+        if "常驻" in text or "standard" in text:
+            return 200
+        if "新手" in text or "beginner" in text:
+            return 100
+        match = re.search(r"(301|302|500|200|100)", text)
+        return int(match.group(1)) if match else None
 
     records = []
-    for row in rows[header_index + 1:]:
-        if len(row) <= max(i for i in (time_i, pool_i, item_i, rank_i) if i >= 0):
+    sheet_errors = []
+    for sheet_name, rows in worksheets:
+        if not rows:
             continue
-        time_value = str(row[time_i]).strip() if time_i >= 0 else ""
-        pool_value = str(row[pool_i]).strip() if pool_i >= 0 else ""
-        item = str(row[item_i]).strip() if item_i >= 0 else ""
-        rank_value = str(row[rank_i]).strip() if rank_i >= 0 else ""
-        if not item:
+        sheet_pool = pool_type(sheet_name)
+        header_index, headers = -1, []
+        for i, row in enumerate(rows[:20]):
+            cleaned = [str(v).strip().replace('"', "") for v in row]
+            if any("时间" in v or "time" in v.lower() for v in cleaned) and any(
+                "物品" in v or "名称" in v or "name" in v.lower() or "item" in v.lower() for v in cleaned):
+                header_index, headers = i, cleaned
+                break
+        if header_index < 0:
+            sheet_errors.append(sheet_name or "CSV")
             continue
-        rank_match = re.search(r"\d", rank_value)
-        rank = int(rank_match.group(0)) if rank_match else (5 if "★★★★★" in rank_value else 4)
-        gacha_type = pool_names.get(pool_value, 200)
-        if re.search(r"\d", pool_value):
-            try:
-                gacha_type = int(re.sub(r"[^\d]", "", pool_value))
-            except Exception:
-                pass
-        seed = f"{time_value}|{pool_value}|{item}|{rank}"
-        record_id = str(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12], 16))
-        records.append({"uid": "", "gacha_type": gacha_type, "item_id": "",
-                        "count": "1", "time": time_value, "name": item,
-                        "lang": "zh-cn", "item_type": "", "rank_type": rank,
-                        "id": record_id})
+        normalized = [h.lower().replace(" ", "") for h in headers]
+        def find(*names):
+            for i, h in enumerate(normalized):
+                if any(n in h for n in names):
+                    return i
+            return -1
+        time_i = find("时间", "time", "date", "日期")
+        pool_i = find("卡池", "祈愿类型", "gacha_type", "gachatype", "pool", "banner")
+        item_i = find("物品", "名称", "name", "item", "物品名称")
+        rank_i = find("星级", "rank", "rarity", "star", "rank_type")
+        if time_i < 0 or item_i < 0:
+            sheet_errors.append(sheet_name or "CSV")
+            continue
+        for source_index, row in enumerate(rows[header_index + 1:]):
+            available = [i for i in (time_i, pool_i, item_i, rank_i) if i >= 0]
+            if available and len(row) <= max(available):
+                continue
+            time_value = str(row[time_i]).strip()
+            pool_value = str(row[pool_i]).strip() if pool_i >= 0 else ""
+            item = str(row[item_i]).strip()
+            rank_value = str(row[rank_i]).strip() if rank_i >= 0 else ""
+            if not item or not time_value:
+                continue
+            rank_match = re.search(r"[345]", rank_value)
+            if rank_match:
+                rank = int(rank_match.group(0))
+            elif "五星" in rank_value or "5星" in rank_value or "★★★★★" in rank_value:
+                rank = 5
+            elif "四星" in rank_value or "4星" in rank_value or "★★★★" in rank_value:
+                rank = 4
+            elif "三星" in rank_value or "3星" in rank_value or "★★★" in rank_value:
+                rank = 3
+            else:
+                rank = 4
+
+            gacha_type = pool_type(pool_value) or sheet_pool or 200
+            legacy_seed = f"{time_value}|{pool_value}|{item}|{rank}|{source_index}"
+            seed = f"{legacy_seed}|{gacha_type}|{sheet_name}"
+            record_id = str(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12], 16))
+            time_epoch = 0
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S",
+                        "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M",
+                        "%Y-%m-%d", "%Y/%m/%d"):
+                try:
+                    time_epoch = int(datetime.datetime.strptime(time_value, fmt).timestamp())
+                    break
+                except Exception:
+                    pass
+            record = {"uid": "", "gacha_type": gacha_type, "item_id": "",
+                      "count": "1", "time": time_value, "name": item,
+                      "lang": "zh-cn", "item_type": "", "rank_type": rank,
+                      "time_epoch": time_epoch, "source_index": source_index,
+                      "id": record_id}
+            if pool_i < 0 and sheet_pool:
+                record["legacy_id"] = str(int(hashlib.sha256(
+                    legacy_seed.encode("utf-8")).hexdigest()[:12], 16))
+            records.append(record)
     if not records:
-        raise RuntimeError("表格中没有可导入的祈愿记录")
+        detail = "；未识别工作表：" + "、".join(sheet_errors) if sheet_errors else ""
+        raise RuntimeError("表格中没有可导入的祈愿记录" + detail)
     return records
 
 
@@ -682,20 +749,49 @@ def gacha_find_url():
         return None, "扫描缓存失败：" + str(e)
     if not data_files:
         return None, "缓存目录里没有 data_2 文件"
-    best = max(data_files, key=lambda f: os.path.getmtime(f))
-    try:
-        data = open(best, "rb").read().decode("utf-8", "replace")
+
+    def modified_at(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0
+
+    data_files.sort(key=modified_at, reverse=True)
+    denied_files = []
+    read_errors = []
+    for path in data_files:
+        try:
+            with open(path, "rb") as cache_file:
+                data = cache_file.read().decode("utf-8", "replace")
+        except PermissionError:
+            denied_files.append(path)
+            continue
+        except OSError as e:
+            read_errors.append((path, str(e)))
+            continue
+
         data = data.replace("\x00", "")
         data = re.sub(r"[\r\n\t]", "", data)
-    except Exception as e:
-        return None, "读取缓存失败：" + str(e)
-    urls = re.findall(
-        r'https://(?:public-operation-hk4e\.mihoyo\.com|hk4e-api\.mihoyo\.com|hk4e-api-os\.hoyoverse\.com)/gacha_info/api/getGachaLog[^\s"\'<>]*',
-        data,
-    )
-    if not urls:
-        return None, "缓存里没有抽卡记录 URL——请先在游戏里打开一次「祈愿历史记录」页面，再回来点同步"
-    return urls[-1].replace("&", "&"), None
+        urls = re.findall(
+            r'https://(?:public-operation-hk4e\.mihoyo\.com|hk4e-api\.mihoyo\.com|hk4e-api-os\.hoyoverse\.com)/gacha_info/api/getGachaLog[^\s"\'<>]*',
+            data,
+        )
+        if urls:
+            return urls[-1].replace("&", "&"), None
+
+    if denied_files:
+        paths = "、".join(denied_files[:3])
+        more = f"（另有 {len(denied_files) - 3} 个文件）" if len(denied_files) > 3 else ""
+        return None, (
+            "Windows 拒绝读取祈愿缓存文件。请先退出原神和 HoYoPlay 后重试；"
+            "如果仍失败，请确认当前 Windows 用户对缓存目录有读取权限，"
+            "或在“设置游戏/缓存目录”中选择正确的 webCaches 目录。"
+            f"无法读取：{paths}{more}"
+        )
+    if read_errors:
+        path, reason = read_errors[0]
+        return None, f"读取缓存失败：{path}（{reason}）"
+    return None, "缓存里没有抽卡记录 URL——请先在游戏里打开一次「祈愿历史记录」页面，再回来点同步"
 
 
 def gacha_fetch_all(url, known_ids, progress_cb=None):
@@ -782,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         if path in ("/", "/index.html"):
             self._html_file(INDEX_HTML)
-        elif path == "/af-sets-data.js":
+        elif path in ("/af-sets-data.js", "/backup-format.js", "/sync-policy.js", "/allocation-search.js"):
             # 数据文件：打包后在 _MEIPASS，源码运行时在脚本目录
             fname = os.path.join(BASE, path.lstrip("/"))
             if not os.path.exists(fname):
@@ -809,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
             # UID 展柜同步（Enka，无需登录；多线路抓取 + 6 小时缓存，?refresh=1 强制刷新）
             try:
                 uid = qs.get("uid", [""])[0].strip()
-                if not uid.isdigit():
+                if not re.fullmatch(r"\d{9}", uid):
                     raise RuntimeError("UID 必须是 9 位数字")
                 refresh = qs.get("refresh", ["0"])[0] == "1"
                 cached = uid_cache_get(uid, refresh)
@@ -864,15 +960,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 token, err = baidu_token()
                 if err: raise RuntimeError(err)
-                p, m = baidu_find_cloud_backup(token)
-                self._json({"ok": True, "mtime": m})
+                uid = qs.get("uid", [""])[0].strip()
+                p, m = baidu_find_cloud_backup(token, uid)
+                self._json({"ok": True, "exists": bool(p), "mtime": m})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
         elif path == "/baidu/pull":
             try:
                 token, err = baidu_token()
                 if err: raise RuntimeError(err)
-                p, m = baidu_find_cloud_backup(token)
+                uid = qs.get("uid", [""])[0].strip()
+                p, m = baidu_find_cloud_backup(token, uid)
                 if not p: raise RuntimeError("云端还没有备份文件")
                 content = baidu_download(token, p).decode("utf-8")
                 self._json({"ok": True, "content": content, "mtime": m})
@@ -944,7 +1042,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
                 content = str(body.get("content", "")).encode("utf-8")
                 if not content: raise RuntimeError("内容为空")
-                mtime = baidu_upload(token, content)
+                uid = str(body.get("uid", "")).strip()
+                mtime = baidu_upload(token, content, uid)
                 self._json({"ok": True, "mtime": mtime})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})

@@ -455,18 +455,6 @@ details.legend summary { cursor: pointer; }
 .af-label { font-size: 13px; color: var(--muted); cursor: help; border-bottom: 1px dashed var(--line); }
 .af-stats { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 2px; font-size: 13px; color: var(--muted); }
 .af-stats b { font-size: 15px; color: var(--text); }
-.gacha-options { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:8px 2px; }
-.gacha-hide-three { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--text); cursor:pointer; font-size:13px; }
-.gacha-hide-three input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
-.gacha-pool-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:10px 2px 16px; }
-.gacha-pool-card { min-width:0; padding:12px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
-.gacha-pool-card h3 { margin:0 0 5px; font-size:15px; color:var(--text); }
-.gacha-pool-meta { color:var(--muted); font-size:12px; line-height:1.8; }
-.gacha-five-list { display:flex; flex-direction:column; gap:5px; margin-top:9px; }
-.gacha-five-item { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding-top:5px; border-top:1px solid var(--line); font-size:13px; }
-.gacha-five-name { min-width:0; overflow-wrap:anywhere; }
-.gacha-five-pity { flex:none; color:var(--accent); font-weight:600; white-space:nowrap; }
-@media (max-width: 700px) { .gacha-pool-grid { grid-template-columns:1fr; } }
 .af-badge { padding: 2px 9px; border-radius: 10px; font-size: 12px; color: #fff; white-space: nowrap; }
 .af-保护 { background: #2e8b57; }
 .af-保留 { background: #1f6fd6; }
@@ -482,13 +470,12 @@ details.legend summary { cursor: pointer; }
 #afRecycleList .af-rc-item { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 12px; flex-wrap: wrap; }
 .af-chars-full { white-space: normal; color: var(--text); font-size: 12px; line-height: 1.8; }
 .af-chars-toggle b { color: var(--accent); }
-#afTableArea, #gachaTableArea, #tableArea {overflow-x:auto}
+#afTableArea, #tableArea {overflow-x:auto}
 @media(max-width:760px){
   main{padding:12px}
   .header-row,.toolbar-row{flex-wrap:wrap}
   #calcPanel{width:min(400px,100vw)}
   body.calc-open{padding-right:0}
-  .gacha-pool-grid{grid-template-columns:1fr}
 }
 </style>
 </head>
@@ -498,7 +485,6 @@ details.legend summary { cursor: pointer; }
   <div class="header-row" style="margin-bottom:8px;">
     <button id="tabRecords" class="view-tab active" title="角色养成记录（默认页）">📋 养成记录</button>
     <button id="tabFilter" class="view-tab" title="圣遗物筛选：五闸门判定，留什么扔什么">🔮 圣遗物筛选</button>
-    <button id="tabGacha" class="view-tab" title="祈愿抽卡记录：保底/出货统计">🎴 抽卡记录</button>
     <span class="spacer"></span>
     <span class="hint" id="afViewHint" style="display:none;">判定引擎 v2.6 · 候选狗粮入回收站冷静 30 天，永不直接删除数据</span>
   </div>
@@ -602,22 +588,7 @@ details.legend summary { cursor: pointer; }
   </details>
 </main>
 
-<!-- ============ 抽卡记录页（祈愿历史同步与统计） ============ -->
-<main id="pageGacha" style="display:none;">
-  <div class="toolbar-row">
-    <button id="btnGachaCsv">导出 CSV</button>
-    <button id="btnGachaImport" class="primary">导入 Excel/CSV</button>
-    <input id="gachaImportFile" type="file" accept=".xlsx,.xls,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;">
-    <span class="hint" id="gachaStatus" style="flex:1;">仅从文件导入，原有记录会保留</span>
-  </div>
-  <div class="gacha-options">
-    <label class="hint">卡池 <select id="gachaPoolFilter" style="max-width:130px;"></select></label>
-    <label class="gacha-hide-three"><input type="checkbox" id="gachaHideThree"><span>隐藏三星记录</span></label>
-    <span class="hint">仅影响下方记录列表，不会删除已导入的数据或改变统计结果</span>
-  </div>
-  <div class="af-stats" id="gachaStats"></div>
-  <div id="gachaTableArea"></div>
-</main>
+
 
 
 <!-- ============ 添加圣遗物弹窗 ============ -->
@@ -818,8 +789,8 @@ details.legend summary { cursor: pointer; }
   <div class="dialog-body">
     <h2>云端备份（百度网盘）</h2>
     <div class="hint" style="line-height:1.9;">
-      把<b>全部数据</b>（角色养成记录 / 圣遗物 / 抽卡记录）备份到您网盘的专属目录，换电脑时一键拉回。<br>
-      适用于任何页面——抽卡记录、圣遗物筛选的数据都包含在内。
+      把<b>全部数据</b>（角色养成记录 / 圣遗物）备份到您网盘的专属目录，换电脑时一键拉回。<br>
+      适用于任何页面——角色、圣遗物分配器及筛选数据都包含在内。
     </div>
     <div id="baiduSection" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <span id="baiduStatus" class="hint">检查中……</span>
@@ -3988,7 +3959,12 @@ function updateAppLastUpdate() {
 function loadLocal() {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (raw) db = JSON.parse(raw);
+    if (raw) {
+      const previous = JSON.parse(raw);
+      db = GenshinBackup.stripRetiredRosterFields(previous);
+      if (db !== previous) localStorage.setItem(LS_KEY, JSON.stringify(db));
+    }
+    localStorage.removeItem("genshin-roster-hide-gacha-three");
   } catch (e) { reportStorageFailure("读取本地数据失败", e); }
 }
 
@@ -4084,9 +4060,22 @@ const BK_KEY = "genshin-roster-backups";
 function saveBackupSnapshot(data, label, force) {
   try {
     const arr = JSON.parse(localStorage.getItem(BK_KEY) || "[]");
-    const current = data || JSON.stringify(createBackupData());
+    let migrated = false;
+    for (const entry of arr) {
+      try {
+        const clean = GenshinBackup.sanitizeBackupPayload(entry.data);
+        if (clean !== entry.data) {
+          entry.data = clean;
+          migrated = true;
+        }
+      } catch (e) { /* 保留无法识别的旧快照，不覆盖其内容。 */ }
+    }
+    const current = data ? GenshinBackup.sanitizeBackupPayload(data) : JSON.stringify(createBackupData());
     const last = arr[arr.length - 1];
-    if (!force && last && last.data === current) return true;
+    if (!force && last && last.data === current) {
+      if (migrated) localStorage.setItem(BK_KEY, JSON.stringify(arr));
+      return true;
+    }
     const parsed = GenshinBackup.parseBackupPayload(current);
     arr.push({
       at: Date.now(),
@@ -4248,7 +4237,7 @@ async function importBackup() {
     try {
       const contents = await input.files[0].text();
       const parsed = GenshinBackup.parseBackupPayload(contents);
-      if (!confirm("导入备份将替换当前角色和抽卡数据；完整备份还会替换分配器及圣遗物筛选数据。将先保留一份当前数据快照。继续吗？")) return;
+      if (!confirm("导入备份将替换当前角色数据；完整备份还会替换分配器及圣遗物筛选数据。将先保留一份当前数据快照。继续吗？")) return;
       const legacy = applyBackupData(contents, {
         snapshotBefore: true,
         snapshotLabel: "导入前本机数据"
@@ -5676,168 +5665,6 @@ function init() {
 }
 document.addEventListener("DOMContentLoaded", init);
 
-  /* ===== 抽卡记录：渲染 / 同步 / 统计 ===== */
-  const GACHA_POOL_NAMES = { 301: "角色活动祈愿", 302: "武器活动祈愿", 200: "常驻祈愿", 500: "集录祈愿", 100: "新手祈愿" };
-  function gachaRecords() { return (db.gachaWishes && db.gachaWishes.records) || []; }
-  function gachaTimeKey(r) {
-    if (Number.isFinite(Number(r.time_epoch)) && Number(r.time_epoch) > 0) return Number(r.time_epoch);
-    if (!r.time) return 0;
-    const normalized = String(r.time).replace(/年|月/g, "-").replace(/日/g, "").replace(/T/g, " ").trim();
-    const parsed = Date.parse(normalized);
-    return Number.isFinite(parsed) ? parsed / 1000 : 0;
-  }
-  function gachaSortAsc(a, b) {
-    const byTime = gachaTimeKey(a) - gachaTimeKey(b);
-    if (byTime) return byTime;
-    const bySource = Number(a.source_index || 0) - Number(b.source_index || 0);
-    if (bySource) return bySource;
-    const x=String(a.id), y=String(b.id);
-    return x.length-y.length || (x<y?-1:x>y?1:0);
-  }
-  function gachaDisplayDate(value) {
-    const time = String(value || "").trim();
-    const match = time.match(/^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日)/);
-    return match ? match[1] : time;
-  }
-  function gachaRender() {
-    const recs = gachaRecords();
-    const sel = document.getElementById("gachaPoolFilter");
-    const pools = [...new Set(recs.map(r => r.gacha_type))].sort((a, b) => a - b);
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">全部卡池</option>' + pools.map(p =>
-      '<option value="' + p + '">' + (GACHA_POOL_NAMES[p] || p) + '</option>').join("");
-    if (pools.map(String).includes(cur)) sel.value = cur;
-    const statsBox = document.getElementById("gachaStats");
-    const tableBox = document.getElementById("gachaTableArea");
-    const byPool = {};
-    for (const r of recs) (byPool[r.gacha_type] = byPool[r.gacha_type] || []).push(r);
-    const pityOf = {};
-    let poolCards = "", total5 = 0;
-    const requiredPools = [200, 301, 302, 500];
-    const extraPools = Object.keys(byPool).map(Number).filter(p => !requiredPools.includes(p)).sort((a, b) => a - b);
-    for (const p of requiredPools.concat(extraPools)) {
-      const list = (byPool[p] || []).slice().sort(gachaSortAsc);
-      let pity = 0, five = 0, four = 0, three = 0, sum = 0;
-      for (const r of list) {
-        pity++;
-        pityOf[r.id] = pity;
-        if (Number(r.rank_type) === 5) { five++; sum += pity; pity = 0; }
-        else if (Number(r.rank_type) === 4) four++;
-        else if (Number(r.rank_type) === 3) three++;
-      }
-      total5 += five;
-      const avg = five ? (sum / five).toFixed(1) : "—";
-      const nm = GACHA_POOL_NAMES[p] || p;
-      const fiveRows = list.filter(r => Number(r.rank_type) === 5).reverse().map(r =>
-        '<div class="gacha-five-item"><span class="gacha-five-name">★ ' + escapeHtml(r.name) +
-        (r.time ? ' <span class="hint">' + escapeHtml(gachaDisplayDate(r.time)) + '</span>' : '') +
-        '</span><span class="gacha-five-pity">第 ' + pityOf[r.id] + ' 抽</span></div>'
-      ).join("");
-      poolCards += '<section class="gacha-pool-card"><h3>' + escapeHtml(nm) + '</h3>' +
-        '<div class="gacha-pool-meta">共 ' + list.length + ' 抽 · 五星 ' + five + ' · 四星 ' + four + ' · 三星 ' + three +
-        '<br>平均 ' + avg + ' 抽出五星 · 当前保底 ' + pity + '</div>' +
-        '<div class="gacha-five-list">' + (fiveRows || '<span class="hint">暂无五星记录</span>') + '</div></section>';
-    }
-    statsBox.innerHTML = '<div style="margin:4px 2px 8px;font-size:13px;">全部卡池合计：<b>' +
-      recs.length + '</b> 抽，五星 <b>' + total5 + '</b> 个</div>' +
-      '<div class="gacha-pool-grid">' + poolCards + '</div>';
-    if (!recs.length) {
-      tableBox.innerHTML = '<div class="hint">还没有抽卡记录。导入 Excel/CSV 添加记录。</div>';
-      return;
-    }
-    const pf = sel.value;
-    let list = recs.slice().sort((a, b) => gachaSortAsc(b, a));
-    if (pf) list = list.filter(r => String(r.gacha_type) === pf);
-    if (document.getElementById("gachaHideThree").checked) list = list.filter(r => Number(r.rank_type) !== 3);
-    const star = (n) => '<span style="color:' + (Number(n) === 5 ? "#d4af37" : "#a87bd6") + ';">' + "★".repeat(Number(n)) + '</span>';
-    const trs = list.map(r => '<tr><td>' + (pityOf[r.id] ?? "—") + '</td><td>' + escapeHtml(r.time) + '</td><td>' +
-      (GACHA_POOL_NAMES[r.gacha_type] || r.gacha_type) + '</td><td>' + escapeHtml(r.name) + '</td><td>' + star(r.rank_type) + '</td></tr>').join("");
-    tableBox.innerHTML = '<table><thead><tr><th title="这一抽是该池距离上一金（或至今）的第几抽">保底计数</th><th>时间</th><th>卡池</th><th>物品</th><th>星级</th></tr></thead><tbody>' + trs + '</tbody></table>';
-  }
-  document.getElementById("gachaPoolFilter").addEventListener("change", gachaRender);
-  const gachaHideThree = document.getElementById("gachaHideThree");
-  try { gachaHideThree.checked = localStorage.getItem("genshin-roster-hide-gacha-three") === "1"; } catch (e) {}
-  gachaHideThree.addEventListener("change", () => {
-    try { localStorage.setItem("genshin-roster-hide-gacha-three", gachaHideThree.checked ? "1" : "0"); } catch (e) {}
-    gachaRender();
-  });
-  document.getElementById("btnGachaCsv").onclick = () => {
-    const recs = gachaRecords().slice().sort(gachaSortAsc);
-    const esc = (x) => '"' + String(x ?? "").replace(/"/g, '""') + '"';
-    const byPool = {};
-    recs.forEach(r => (byPool[r.gacha_type] = byPool[r.gacha_type] || []).push(r));
-    const pityOf = {};
-    for (const p of Object.keys(byPool)) {
-      let pity = 0;
-      byPool[p].sort(gachaSortAsc).forEach(r => { pity++; pityOf[r.id] = pity; if (Number(r.rank_type) === 5) pity = 0; });
-    }
-    const out = ['"时间","卡池","物品","星级","保底计数"'].concat(recs.map(r =>
-      [esc(r.time), esc(GACHA_POOL_NAMES[r.gacha_type] || r.gacha_type), esc(r.name), esc(r.rank_type), pityOf[r.id] ?? ""].join(",")));
-    const blob = new Blob(["\ufeff" + out.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "抽卡记录_" + new Date().toISOString().slice(0, 10) + ".csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-  };
-  document.getElementById("btnGachaImport").onclick = () => document.getElementById("gachaImportFile").click();
-  document.getElementById("gachaImportFile").onchange = async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const st = document.getElementById("gachaStatus");
-    try {
-      if (/\.xls$/i.test(file.name)) throw new Error("暂不支持旧版 .xls，请先在 Excel 中另存为 .xlsx 或 CSV");
-      const helper = await fetch("/ping", { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
-      if (!helper || !helper.helper) throw new Error("本地助手未运行，请双击“原神养成记录助手.exe”后重新导入");
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      st.textContent = "正在解析导入文件……";
-      const resp = await fetch("/gacha/import", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ filename: file.name, data })
-      });
-      if (!resp.ok) throw new Error("助手拒绝了导入请求（HTTP " + resp.status + "）");
-      const j = await resp.json();
-      if (!j.ok) throw new Error(j.error || "导入失败");
-      const exist = new Map(gachaRecords().map(r => [String(r.id), r]));
-      // Match occurrences, preserving repeated items within a ten-pull.
-      const key = r => JSON.stringify([String(r.gacha_type),String(r.time).trim(),r.name,Number(r.rank_type)]);
-      const counts = new Map();
-      for(const r of exist.values()) counts.set(key(r),(counts.get(key(r))||0)+1);
-      let added = 0, corrected = 0;
-      for (const r of j.records) {
-        const incoming = { ...r };
-        const legacyId = String(incoming.legacy_id || "");
-        delete incoming.legacy_id;
-        const id = String(incoming.id);
-        const remaining = counts.get(key(r)) || 0;
-        if(remaining) { counts.set(key(r),remaining-1); continue; }
-        if (legacyId && exist.has(legacyId)) {
-          exist.delete(legacyId);
-          exist.set(id, incoming);
-          corrected++;
-        } else if (!exist.has(id)) {
-          exist.set(id, incoming);
-          added++;
-        }
-      }
-      db.gachaWishes = { records: [...exist.values()].sort(gachaSortAsc) };
-      saveAll(); gachaRender();
-      st.textContent = `✅ 导入完成：文件包含 ${j.records.length} 条，新增 ${added} 条，修正旧分类 ${corrected} 条`;
-    } catch (err) {
-      const msg = /failed to fetch|load failed/i.test(String(err.message))
-        ? "本地助手连接中断，请重新双击“原神养成记录助手.exe”后再导入"
-        : String(err.message);
-      st.innerHTML = '<span style="color:var(--warn-red);">' + escapeHtml(msg) + '</span>';
-    } finally {
-      e.target.value = "";
-    }
-  };
 </script>
 
 <script>
@@ -7089,8 +6916,8 @@ function afRebuildCharView() {
 
 /* ---------------- 视图切换与初始化 ---------------- */
 function afSwitch(view) {
-  const pages = { records: "pageRecords", filter: "pageFilter", gacha: "pageGacha" };
-  const tabs = { records: "tabRecords", filter: "tabFilter", gacha: "tabGacha" };
+  const pages = { records: "pageRecords", filter: "pageFilter" };
+  const tabs = { records: "tabRecords", filter: "tabFilter" };
   for (const k in pages) {
     document.getElementById(pages[k]).style.display = view === k ? "" : "none";
     document.getElementById(tabs[k]).classList.toggle("active", view === k);
@@ -7103,7 +6930,6 @@ function afSwitch(view) {
   document.getElementById("afViewHint").style.display = view === "filter" ? "" : "none";
   try { localStorage.setItem("genshin-roster-view", view); } catch (e) {}
   if (view === "filter") { afRebuildCharView(); afRender(); }
-  if (view === "gacha") { gachaRender(); }
 }
 
 function initAF() {
@@ -7117,7 +6943,6 @@ function initAF() {
   try { lastView = localStorage.getItem("genshin-roster-view") === "filter" ? "filter" : "records"; } catch (e) {}
   document.getElementById("tabRecords").onclick = () => afSwitch("records");
   document.getElementById("tabFilter").onclick = () => afSwitch("filter");
-  document.getElementById("tabGacha").onclick = () => afSwitch("gacha");
   /* 工具行：口径/阶段/视角，选择都记住 */
   const bindSel = (id, key, onChange) => {
     const el = document.getElementById(id);

@@ -12,19 +12,12 @@
 
 启动：双击 原神养成记录助手.exe（打包版），或命令行 python genshin-helper.py
 """
-import hashlib
 import base64
-import io
-import zipfile
-import xml.etree.ElementTree as ET
 import ctypes
 from ctypes import wintypes
 import json
 import re
 import os
-import csv
-import datetime
-import posixpath
 import subprocess
 import sys
 import threading
@@ -441,173 +434,6 @@ def baidu_upload(token, content, uid=""):
     raise RuntimeError("上传失败（已重试）：" + last)
 
 
-def gacha_parse_xlsx(raw):
-    """读取 XLSX 的所有工作表，返回 [(工作表名, 行数据)]。"""
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            shared = []
-            ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-            try:
-                root = ET.fromstring(z.read("xl/sharedStrings.xml"))
-                for si in root.findall("m:si", ns):
-                    text = "".join(t.text or "" for t in si.iter("{%s}t" % ns["m"]))
-                    shared.append(text)
-            except Exception:
-                pass
-            workbook = ET.fromstring(z.read("xl/workbook.xml"))
-            rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
-            rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-            rel_targets = {rel.attrib.get("Id"): rel.attrib.get("Target", "")
-                           for rel in rels}
-            sheets = []
-            for sheet in workbook.findall("m:sheets/m:sheet", ns):
-                target = rel_targets.get(sheet.attrib.get(rel_ns + "id"))
-                if not target:
-                    continue
-                sheet_path = (target.lstrip("/") if target.startswith("/")
-                              else posixpath.normpath(posixpath.join("xl", target)))
-                sheet_root = ET.fromstring(z.read(sheet_path))
-                rows = []
-                for row in sheet_root.findall(".//m:sheetData/m:row", ns):
-                    values = {}
-                    for cell in row.findall("m:c", ns):
-                        ref = cell.attrib.get("r", "")
-                        col_letters = re.match(r"[A-Z]+", ref)
-                        col = 0
-                        if col_letters:
-                            for ch in col_letters.group(0):
-                                col = col * 26 + ord(ch) - 64
-                            col -= 1
-                        kind = cell.attrib.get("t")
-                        value = ""
-                        if kind == "inlineStr":
-                            value = "".join(t.text or "" for t in cell.findall(".//m:t", ns))
-                        else:
-                            v = cell.find("m:v", ns)
-                            if v is not None:
-                                value = v.text or ""
-                                if kind == "s":
-                                    try:
-                                        value = shared[int(value)]
-                                    except Exception:
-                                        pass
-                        values[col] = value
-                    if values:
-                        rows.append([values.get(i, "") for i in range(max(values.keys()) + 1)])
-                sheets.append((sheet.attrib.get("name", ""), rows))
-            return sheets
-    except Exception as e:
-        raise RuntimeError("无法读取 Excel .xlsx 文件：" + str(e))
-
-
-def gacha_parse_import(raw, filename):
-    name = filename.lower()
-    if name.endswith(".xlsx"):
-        worksheets = gacha_parse_xlsx(raw)
-    else:
-        text = raw.decode("utf-8-sig", "replace")
-        lines = text.splitlines()
-        dialect = csv.excel_tab if lines and "\t" in lines[0] else csv.excel
-        worksheets = [("", list(csv.reader(lines, dialect=dialect)))]
-
-    def pool_type(value):
-        text = str(value or "").strip().lower().replace(" ", "")
-        if text in ("301", "302", "200", "500", "100"):
-            return int(text)
-        if "集录" in text or "溯光" in text:
-            return 500
-        if "武器" in text and "活动" in text:
-            return 302
-        if "角色" in text and "活动" in text:
-            return 301
-        if "常驻" in text or "standard" in text:
-            return 200
-        if "新手" in text or "beginner" in text:
-            return 100
-        match = re.search(r"(301|302|500|200|100)", text)
-        return int(match.group(1)) if match else None
-
-    records = []
-    sheet_errors = []
-    for sheet_name, rows in worksheets:
-        if not rows:
-            continue
-        sheet_pool = pool_type(sheet_name)
-        header_index, headers = -1, []
-        for i, row in enumerate(rows[:20]):
-            cleaned = [str(v).strip().replace('"', "") for v in row]
-            if any("时间" in v or "time" in v.lower() for v in cleaned) and any(
-                "物品" in v or "名称" in v or "name" in v.lower() or "item" in v.lower() for v in cleaned):
-                header_index, headers = i, cleaned
-                break
-        if header_index < 0:
-            sheet_errors.append(sheet_name or "CSV")
-            continue
-        normalized = [h.lower().replace(" ", "") for h in headers]
-        def find(*names):
-            for i, h in enumerate(normalized):
-                if any(n in h for n in names):
-                    return i
-            return -1
-        time_i = find("时间", "time", "date", "日期")
-        pool_i = find("卡池", "祈愿类型", "gacha_type", "gachatype", "pool", "banner")
-        item_i = find("物品", "名称", "name", "item", "物品名称")
-        rank_i = find("星级", "rank", "rarity", "star", "rank_type")
-        if time_i < 0 or item_i < 0:
-            sheet_errors.append(sheet_name or "CSV")
-            continue
-        for source_index, row in enumerate(rows[header_index + 1:]):
-            available = [i for i in (time_i, pool_i, item_i, rank_i) if i >= 0]
-            if available and len(row) <= max(available):
-                continue
-            time_value = str(row[time_i]).strip()
-            pool_value = str(row[pool_i]).strip() if pool_i >= 0 else ""
-            item = str(row[item_i]).strip()
-            rank_value = str(row[rank_i]).strip() if rank_i >= 0 else ""
-            if not item or not time_value:
-                continue
-            rank_match = re.search(r"[345]", rank_value)
-            if rank_match:
-                rank = int(rank_match.group(0))
-            elif "五星" in rank_value or "5星" in rank_value or "★★★★★" in rank_value:
-                rank = 5
-            elif "四星" in rank_value or "4星" in rank_value or "★★★★" in rank_value:
-                rank = 4
-            elif "三星" in rank_value or "3星" in rank_value or "★★★" in rank_value:
-                rank = 3
-            else:
-                raise ValueError(f"无法识别星级：{item}，请核对导入文件")
-
-            gacha_type = pool_type(pool_value) or sheet_pool
-            if not gacha_type:
-                raise ValueError(f"无法识别卡池：{pool_value or sheet_name}")
-            legacy_seed = f"{time_value}|{pool_value}|{item}|{rank}|{source_index}"
-            seed = f"{legacy_seed}|{gacha_type}|{sheet_name}"
-            record_id = str(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12], 16))
-            time_epoch = 0
-            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S",
-                        "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M",
-                        "%Y-%m-%d", "%Y/%m/%d"):
-                try:
-                    time_epoch = int(datetime.datetime.strptime(time_value, fmt).timestamp())
-                    break
-                except Exception:
-                    pass
-            record = {"uid": "", "gacha_type": gacha_type, "item_id": "",
-                      "count": "1", "time": time_value, "name": item,
-                      "lang": "zh-cn", "item_type": "", "rank_type": rank,
-                      "time_epoch": time_epoch, "source_index": source_index,
-                      "id": record_id}
-            if pool_i < 0 and sheet_pool:
-                record["legacy_id"] = str(int(hashlib.sha256(
-                    legacy_seed.encode("utf-8")).hexdigest()[:12], 16))
-            records.append(record)
-    if not records:
-        detail = "；未识别工作表：" + "、".join(sheet_errors) if sheet_errors else ""
-        raise RuntimeError("表格中没有可导入的祈愿记录" + detail)
-    return records
-
-
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):          # 静默访问日志
         pass
@@ -744,16 +570,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
             self.send_error(403)
             return
-        if parsed.path == "/gacha/import":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-                raw = base64.b64decode(str(body.get("data", "")), validate=True)
-                records = gacha_parse_import(raw, str(body.get("filename", "")).strip())
-                self._json({"ok": True, "records": records})
-            except Exception as e:
-                self._json({"ok": False, "error": str(e)})
-        elif parsed.path == "/baidu/keys":
+        if parsed.path == "/baidu/keys":
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}

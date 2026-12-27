@@ -8,12 +8,33 @@
     return !!value && Array.isArray(value.characters);
   }
 
+  // 兼容旧数据，但不再加载或保存已退役的抽卡字段。
+  function stripRetiredRosterFields(roster) {
+    if (!roster || !Object.prototype.hasOwnProperty.call(roster, "gachaWishes")) return roster;
+    const clean = { ...roster };
+    delete clean.gachaWishes;
+    return clean;
+  }
+
+  function sanitizeBackupPayload(input) {
+    const value = typeof input === "string" ? JSON.parse(input) : input;
+    parseBackupPayload(value);
+    let clean = value;
+    if (isRoster(value)) {
+      clean = stripRetiredRosterFields(value);
+    } else {
+      const roster = stripRetiredRosterFields(value.data.roster);
+      if (roster !== value.data.roster) clean = { ...value, data: { ...value.data, roster } };
+    }
+    return clean === value ? input : typeof input === "string" ? JSON.stringify(clean) : clean;
+  }
+
   function parseBackupPayload(input) {
     const value = typeof input === "string" ? JSON.parse(input) : input;
     if (isRoster(value)) {
       return {
         legacy: true,
-        roster: value,
+        roster: stripRetiredRosterFields(value),
         allocator: Array.isArray(value.allocPool)
           ? {
               pool: value.allocPool,
@@ -46,7 +67,7 @@
 
     return {
       legacy: false,
-      roster: data.roster,
+      roster: stripRetiredRosterFields(data.roster),
       allocator: data.allocator,
       artifactFilter: data.artifactFilter
     };
@@ -65,11 +86,12 @@
     return {
       format: FORMAT,
       version: VERSION,
-      data: { roster, allocator, artifactFilter }
+      data: { roster: stripRetiredRosterFields(roster), allocator, artifactFilter }
     };
   }
 
-  const api = Object.freeze({ createBackupEnvelope, parseBackupPayload });
+  const api = Object.freeze({ createBackupEnvelope, parseBackupPayload, stripRetiredRosterFields, sanitizeBackupPayload });
   root.GenshinBackup = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
+

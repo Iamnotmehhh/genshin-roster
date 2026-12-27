@@ -1,10 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const A=require('../artifact-judge'),{maxAssignment}=require('../allocation-search');
 const html=require('fs').readFileSync(require('path').join(__dirname,'../index.html'),'utf8');
-test('no game wish reader or buttons',()=>{
+test('no wish history page, import, export or backend',()=>{
   const py=require('fs').readFileSync(require('path').join(__dirname,'../genshin-helper.py'),'utf8');
-  assert.doesNotMatch(html+py,/btnGachaSync|gacha_find_url|webCaches|\/gacha\/(sync|progress|config|path)/);
-  assert.match(py,/\/gacha\/import/);
+  assert.doesNotMatch(html+py,/tabGacha|pageGacha|btnGacha|gachaRender|gacha_parse|webCaches|\/gacha\//);
 });
 test('exact assignment handles greedy trap and empty slots',()=>{
  const s=[[10,9],[100,0],[0,0],[0,0]].map(row=>row.concat(Array(19).fill(0)));
@@ -27,4 +26,24 @@ test('eligible functional archetype wins over an ineligible raw maximum',()=>{
 });
 test('embedded scripts parse',()=>{
  for(const b of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new (require('node:vm').Script)(b[1]);
+});
+test('startup removes retired local data and sanitizes previous and conflict snapshots',()=>{
+  const vm=require('node:vm');
+  const GenshinBackup=require('../backup-format');
+  const roster={characters:[{id:'c'}],gachaWishes:{records:[{id:'old'}]}};
+  const old=JSON.stringify(roster);
+  const stored=new Map([['roster',old],['genshin-roster-hide-gacha-three','1'],
+    ['genshin-roster-backups',JSON.stringify([{data:old,count:1,at:42,label:'old'}])]]);
+  const ctx={GenshinBackup, LS_KEY:'roster', db:null,
+    localStorage:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},
+    reportStorageFailure:(msg,e)=>{throw e;},createBackupData:()=>JSON.parse(stored.get('roster'))};
+  vm.runInNewContext(html.slice(html.indexOf('function loadLocal()'),html.indexOf('function createBackupData()'))+
+    html.slice(html.indexOf('const BK_KEY = '),html.indexOf('function renderBackupList()'))+
+    'loadLocal(); snapshotBackup(); snapshotConflictBackup('+JSON.stringify(old)+',"conflict");',ctx);
+  assert.deepEqual(JSON.parse(stored.get('roster')),{characters:roster.characters});
+  assert.equal(stored.has('genshin-roster-hide-gacha-three'),false);
+  const snapshots=JSON.parse(stored.get('genshin-roster-backups'));
+  assert.equal(snapshots.length,2);
+  assert.equal(snapshots[0].at,42);
+  for(const snap of snapshots) assert.deepEqual(JSON.parse(snap.data),{characters:roster.characters});
 });

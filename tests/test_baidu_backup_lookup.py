@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import threading
 import urllib.request
+import urllib.error
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +69,21 @@ class BaiduBackupLookupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unauthorized"):
                 helper.baidu_find_cloud_backup("token", "123456789")
 
+    def test_retired_wish_import_route_returns_404(self):
+        server = helper.HelperServer(("127.0.0.1", 0), helper.Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/gacha/import"
+            request = urllib.request.Request(url, data=b"{}", method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(error.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
     def test_backup_format_script_is_served_by_local_helper(self):
         server = helper.HelperServer(("127.0.0.1", 0), helper.Handler)
         thread = threading.Thread(target=server.serve_forever)
@@ -91,3 +107,4 @@ class BaiduBackupLookupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

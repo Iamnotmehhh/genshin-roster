@@ -182,7 +182,10 @@ function expectedGain(art, T) {
   const nRem = Math.ceil((20 - (art.level ?? 20)) / 4);
   const lines = (art.subs || []).map(s => s.stat);
   if (!lines.length || nRem <= 0) return { eds: 0, nRem };
-  const meanW = lines.reduce((a, st) => a + (T.weights[st] || 0), 0) / lines.length;
+  const meanW = lines.reduce((a, st) => {
+    const parent = FLAT_FOLD[st] ? '大'+st.slice(1) : st;
+    return a + (T.weights[parent] || 0) * (FLAT_FOLD[st] || 1);
+  }, 0) / lines.length * scoreArtifact(art,T,{}) / 3;
   return { eds: nRem * 0.85 * 0.9 * meanW, nRem };
 }
 
@@ -268,7 +271,7 @@ function judge(artInput, opts = {}) {
       const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
       let best = -1, bestT = null;
       for (const T of pool) {
-        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
         if (s > best) { best = s; bestT = T; }
       }
       if (bestT) ref = { score: best, tag: bestT.tag, tid: bestT.id,
@@ -286,7 +289,7 @@ function judge(artInput, opts = {}) {
       const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
       let best = -1, bestT = null;
       for (const T of pool) {
-        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
         if (s > best) { best = s; bestT = T; }
       }
       if (bestT) ref = { score: best, tag: bestT.tag, tid: bestT.id,
@@ -301,8 +304,18 @@ function judge(artInput, opts = {}) {
   let best = -1, bestT = null;
   for (const T of pool) {
     /* 套装适配分参与 argmax：不同流派推荐不同，骑墙件的归属可能因套装改变（正确行为） */
-    const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+    const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
     if (s > best) { best = s; bestT = T; }
+  }
+  // An eligible archetype must not be hidden by a higher raw score.
+  const threshold = t => CFG.threshold_class[t.cls].keep * CFG.account_stage[stage].keep * k;
+  if (best < threshold(bestT)) {
+    let ratio = 1;
+    for (const t of pool) {
+      const template = charEff(t,char);
+      const score = scoreArtifact(art,template,eq) + setBonus(art,template,opts.setDB,owned).bonus;
+      if (score / threshold(t) >= ratio) { bestT=t; best=score; ratio=score/threshold(t); }
+    }
   }
   const cls = CFG.threshold_class[bestT.cls];
   const stg = CFG.account_stage[stage];
@@ -313,7 +326,7 @@ function judge(artInput, opts = {}) {
   const erLow = bestT.er_need === '低' && (eq['充能'] || 0) >= 2 &&
                 !(char && char.ow && char.ow['充能'] === 0);
   /* v2.3 套装适配：对归属流派重算一遍以取详情（加分已在 argmax 中计入） */
-  const setB = setBonus(art, bestT, opts.setDB, owned);
+  const setB = setBonus(art, charEff(bestT,char), opts.setDB, owned);
   const hint = (erLow ? '｜⚠该流派充能需求低，充能词条可能溢出' : '') +
                (setOn ? '｜含凑套修正（观察线×0.85）' : '') +
                (setB.label ? `｜套装适配 +${setB.bonus.toFixed(2)}（${setB.label}）` : '') +
@@ -323,7 +336,7 @@ function judge(artInput, opts = {}) {
   const level = art.level ?? 20;
   let effScore = best, conf = null, eds = 0;
   if (level < 20) {
-    ({ eds } = expectedGain(art, bestT));
+    ({ eds } = expectedGain(art, charEff(bestT,char)));
     effScore = best + eds;
     conf = level <= 4 ? '低' : level <= 12 ? '中' : '高';
   }
@@ -358,12 +371,19 @@ function bestFit(artInput, opts = {}) {
     for (const T of pool) {
       let b = 0;
       if (mode !== 'solo' && art.set) {
-        b = setBonus(art, T, opts.setDB, mode === 'pc2' ? 2 : 4, mode === 'pc4').bonus;
+        b = setBonus(art, charEff(T,char), opts.setDB, mode === 'pc2' ? 2 : 4, mode === 'pc4').bonus;
       }
       const s = scoreArtifact(art, charEff(T, char), eq) + b;
       if (s > best) { best = s; bestT = T; }
     }
-    const chars = bestT ? CFG.char_map.filter(c => c.t.includes(bestT.id)).map(c => c.n) : [];
+    const element = art.main.match(/^([火水雷冰风岩草])元素伤害加成/)?.[1];
+    const chars = bestT ? (char ? [char] : CFG.char_map)
+      .filter(c => c.t.includes(bestT.id) && (!element || c.el===element))
+      .map(c => {
+        const t=charEff(bestT,c);
+        const bonus=mode==='solo'?0:setBonus(art,t,opts.setDB,mode==='pc2'?2:4,mode==='pc4').bonus;
+        return {name:c.n,value:scoreArtifact(art,t,eq)+bonus};
+      }).filter(c=>c.value>0).sort((a,b)=>b.value-a.value).map(c=>c.name) : [];
     return { score: best, tag: bestT ? bestT.tag : '—', chars };
   };
   return { solo: fit('solo'), pc2: fit('pc2'), pc4: fit('pc4') };
@@ -380,10 +400,13 @@ function scoreDetail(artInput, opts = {}) {
   const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
   let best = -1, bestT = null, bestSet = null;
   for (const T of pool) {
-    const sb = setBonus(art, T, opts.setDB, owned);
+    const sb = setBonus(art, charEff(T,char), opts.setDB, owned);
     const s = scoreArtifact(art, charEff(T, char), eq) + sb.bonus;
     if (s > best) { best = s; bestT = T; bestSet = sb; }
   }
+  const result = judge({...art,locked:false},opts);
+  bestT = charEff(pool.find(t=>t.id===result.tid) || bestT,char);
+  bestSet = setBonus(art,bestT,opts.setDB,owned);
   /* 主词条匹配度（与 scoreArtifact 同逻辑，展开成可读文本） */
   let fMain, mainMatch;
   if (FIXED_SLOTS[art.slot]) { fMain = 1; mainMatch = "花/羽主词条固定，匹配度 1"; }
@@ -423,7 +446,7 @@ if (require.main === module) {
   const cases = [
     { name: '案例1·防御双暴杯（会被白名单误删的散件）',
       art: { slot: '杯', main: '防御力%', level: 20, locked: false,
-        subs: [{ stat: '暴击', value: 6.2 }, { stat: '暴伤', value: 13.2 }, { stat: '充能', value: 11.0 }, { stat: '大防', value: 6.2 }] } },
+        subs: [{ stat: '暴击', value: 6.2 }, { stat: '暴伤', value: 13.2 }, { stat: '充能', value: 11.0 }, { stat: '小防', value: 19 }] } },
     { name: '案例2·鸡肋生命沙（该清理的，满级）',
       art: { slot: '沙', main: '生命值%', level: 20, locked: false,
         subs: [{ stat: '小防', value: 23 }, { stat: '小生', value: 269 }, { stat: '小攻', value: 19 }, { stat: '大防', value: 5.1 }] } },
@@ -432,7 +455,7 @@ if (require.main === module) {
         subs: [{ stat: '暴击', value: 9.4 }, { stat: '暴伤', value: 21.1 }, { stat: '大攻', value: 19.3 }, { stat: '精通', value: 37 }] } },
     { name: '案例4·精通羽毛（P8 非双暴极品保护）',
       art: { slot: '死之羽', main: '固定攻击力', level: 20, locked: false,
-        subs: [{ stat: '精通', value: 90 }, { stat: '充能', value: 15.0 }, { stat: '大攻', value: 5.8 }, { stat: '小攻', value: 18 }] } },
+        subs: [{ stat: '精通', value: 90 }, { stat: '充能', value: 15.0 }, { stat: '大攻', value: 5.8 }, { stat: '小防', value: 19 }] } },
     { name: '案例5·+0火伤杯胚子（期望分模型：高潜）',
       art: { slot: '杯', main: '火元素伤害加成', level: 0, locked: false,
         subs: [{ stat: '暴击', value: 3.9 }, { stat: '暴伤', value: 7.8 }, { stat: '大攻', value: 5.8 }, { stat: '充能', value: 6.5 }] } },
@@ -449,7 +472,7 @@ if (require.main === module) {
       char: '珊瑚宫心海' },
     { name: '案例8·生命充能沙（夏沃蕾生命阈值特例）',
       art: { slot: '沙', main: '生命值%', level: 20, locked: false,
-        subs: [{ stat: '大生', value: 17.4 }, { stat: '充能', value: 13 }, { stat: '暴击', value: 3.9 }, { stat: '大防', value: 7.3 }] },
+        subs: [{ stat: '小生', value: 478 }, { stat: '充能', value: 13 }, { stat: '暴击', value: 3.9 }, { stat: '大防', value: 7.3 }] },
       char: '夏沃蕾' },
   ];
 
@@ -466,3 +489,4 @@ if (require.main === module) {
 }
 
 module.exports = { judge, bestFit, scoreDetail, scoreArtifact, rollEq, getChar, specialOf, charEff, expectedGain, validateArt, scaleFactor, parse2pc, setBonus, CFG };
+

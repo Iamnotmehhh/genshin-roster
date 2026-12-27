@@ -441,134 +441,6 @@ def baidu_upload(token, content, uid=""):
     raise RuntimeError("上传失败（已重试）：" + last)
 
 
-# ---------------- 抽卡记录同步（读游戏缓存 → 米哈游祈愿 API） ----------------
-# 原理：游戏内打开「祈愿历史记录」页面时，本机会留下带 authkey 的请求 URL（存于 webCaches 缓存，
-#       约 24 小时有效）；助手从缓存提取 URL → 调官方祈愿接口分页拉取全部记录。authkey 只在本机使用。
-GACHA_PATH_FILE = os.path.join(APP_DATA, "gacha-path.json")
-GACHA_TYPES = [301, 302, 200, 500, 100]        # 角色活动/武器活动/常驻/集录/新手
-GACHA_JOB = {"running": False, "done": False, "error": None, "records": None, "fetched": 0, "log": []}
-
-def gacha_saved_path():
-    try:
-        with open(GACHA_PATH_FILE, encoding="utf-8") as f:
-            path = str(json.load(f).get("path", "")).strip()
-        return path if path and os.path.exists(path) else ""
-    except Exception:
-        return ""
-
-
-def gacha_candidates():
-    local = os.environ.get("LOCALAPPDATA", "")
-    roaming = os.environ.get("APPDATA", "")
-    profile = os.environ.get("USERPROFILE", "")
-    names = ["原神", "Genshin Impact", "GenshinImpact"]
-    out = []
-    for root in (os.path.join(local, "Low", "miHoYo"), os.path.join(local, "miHoYo"), os.path.join(roaming, "miHoYo")):
-        for name in names:
-            out.append(os.path.join(root, name, "webCaches"))
-    for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-        root = drive + ":\\"
-        out.extend(os.path.join(root, "Program Files", "HoYoPlay", name, "webCaches") for name in names)
-        out.extend(os.path.join(root, "Program Files (x86)", "HoYoPlay", name, "webCaches") for name in names)
-        for launcher in ("miHoYo Launcher", "HoYoPlay"):
-            out.append(os.path.join(root, "Data", launcher, "games"))
-        out.extend((
-            os.path.join(root, "miHoYo Launcher", "games", "Genshin Impact"),
-            os.path.join(root, "HoYoPlay", "games", "Genshin Impact"),
-        ))
-    if profile:
-        out.append(os.path.join(profile, "Documents", "miHoYo", "Genshin Impact"))
-    if sys.platform == "win32":
-        try:
-            import winreg
-            uninstall_roots = (
-                (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            )
-            for hive, key_path in uninstall_roots:
-                try:
-                    with winreg.OpenKey(hive, key_path) as key:
-                        for i in range(winreg.QueryInfoKey(key)[0]):
-                            try:
-                                with winreg.OpenKey(key, winreg.EnumKey(key, i)) as sub:
-                                    values = {}
-                                    for value_name in ("DisplayName", "InstallLocation", "DisplayIcon"):
-                                        try:
-                                            values[value_name] = winreg.QueryValueEx(sub, value_name)[0]
-                                        except Exception:
-                                            pass
-                                    text = " ".join(str(v) for v in values.values()).lower()
-                                    if "genshin" in text or "mihoyo" in text or "hoyoplay" in text:
-                                        install = str(values.get("InstallLocation", "")).strip().strip('"')
-                                        if install:
-                                            out.append(install)
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-        except Exception:
-            pass
-    return out
-
-
-def gacha_resolve_path(path):
-    path = os.path.abspath(path) if path else ""
-    if os.path.basename(path).lower() == "webcaches" and os.path.isdir(path):
-        return path
-    ancestor = path
-    while os.path.isdir(ancestor):
-        if os.path.basename(ancestor).lower() == "webcaches":
-            return ancestor
-        parent = os.path.dirname(ancestor)
-        if parent == ancestor:
-            break
-        ancestor = parent
-    for candidate in (
-        os.path.join(path, "webCaches"),
-        os.path.join(path, "Genshin Impact", "webCaches"),
-        os.path.join(path, "Genshin Impact Game", "webCaches"),
-        os.path.join(path, "games", "Genshin Impact", "Genshin Impact Game", "webCaches"),
-    ):
-        if os.path.isdir(candidate):
-            return candidate
-    if os.path.isdir(path):
-        try:
-            for root, dirs, files in os.walk(path):
-                dirs[:] = [d for d in dirs if d.lower() not in ("node_modules", ".git", "__pycache__", "cache")]
-                rel = os.path.relpath(root, path)
-                depth = 0 if rel == "." else len(rel.split(os.sep))
-                if depth > 6:
-                    dirs[:] = []
-                    continue
-                if os.path.basename(root).lower() == "webcaches":
-                    return root
-        except Exception:
-            pass
-    return ""
-
-
-def gacha_cache_base():
-    saved = gacha_resolve_path(gacha_saved_path())
-    if saved:
-        return saved
-    for candidate in gacha_candidates():
-        resolved = gacha_resolve_path(candidate)
-        if resolved:
-            return resolved
-    return ""
-
-
-def gacha_save_path(path):
-    resolved = gacha_resolve_path(path)
-    if not resolved:
-        raise ValueError("未找到有效的原神 webCaches 目录")
-    with open(GACHA_PATH_FILE + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"path": path}, f, ensure_ascii=False)
-    os.replace(GACHA_PATH_FILE + ".tmp", GACHA_PATH_FILE)
-    return resolved
-
-
 def gacha_parse_xlsx(raw):
     """读取 XLSX 的所有工作表，返回 [(工作表名, 行数据)]。"""
     try:
@@ -704,9 +576,11 @@ def gacha_parse_import(raw, filename):
             elif "三星" in rank_value or "3星" in rank_value or "★★★" in rank_value:
                 rank = 3
             else:
-                rank = 4
+                raise ValueError(f"无法识别星级：{item}，请核对导入文件")
 
-            gacha_type = pool_type(pool_value) or sheet_pool or 200
+            gacha_type = pool_type(pool_value) or sheet_pool
+            if not gacha_type:
+                raise ValueError(f"无法识别卡池：{pool_value or sheet_name}")
             legacy_seed = f"{time_value}|{pool_value}|{item}|{rank}|{source_index}"
             seed = f"{legacy_seed}|{gacha_type}|{sheet_name}"
             record_id = str(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12], 16))
@@ -734,118 +608,6 @@ def gacha_parse_import(raw, filename):
     return records
 
 
-def gacha_find_url():
-    """从游戏 webCaches 里提取最近一次的祈愿历史 URL（含 authkey）→ (url, None) 或 (None, 错误)"""
-    base = gacha_cache_base()
-    if not os.path.isdir(base):
-        return None, "未找到原神 webCaches 缓存目录，请先打开一次祈愿历史记录，或点击“设置游戏/缓存目录”"
-    data_files = []
-    try:
-        for root, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d.lower() not in ("node_modules", ".git", "__pycache__")]
-            if "data_2" in files:
-                data_files.append(os.path.join(root, "data_2"))
-    except Exception as e:
-        return None, "扫描缓存失败：" + str(e)
-    if not data_files:
-        return None, "缓存目录里没有 data_2 文件"
-
-    def modified_at(path):
-        try:
-            return os.path.getmtime(path)
-        except OSError:
-            return 0
-
-    data_files.sort(key=modified_at, reverse=True)
-    denied_files = []
-    read_errors = []
-    for path in data_files:
-        try:
-            with open(path, "rb") as cache_file:
-                data = cache_file.read().decode("utf-8", "replace")
-        except PermissionError:
-            denied_files.append(path)
-            continue
-        except OSError as e:
-            read_errors.append((path, str(e)))
-            continue
-
-        data = data.replace("\x00", "")
-        data = re.sub(r"[\r\n\t]", "", data)
-        urls = re.findall(
-            r'https://(?:public-operation-hk4e\.mihoyo\.com|hk4e-api\.mihoyo\.com|hk4e-api-os\.hoyoverse\.com)/gacha_info/api/getGachaLog[^\s"\'<>]*',
-            data,
-        )
-        if urls:
-            return urls[-1].replace("&", "&"), None
-
-    if denied_files:
-        paths = "、".join(denied_files[:3])
-        more = f"（另有 {len(denied_files) - 3} 个文件）" if len(denied_files) > 3 else ""
-        return None, (
-            "Windows 拒绝读取祈愿缓存文件。请先退出原神和 HoYoPlay 后重试；"
-            "如果仍失败，请确认当前 Windows 用户对缓存目录有读取权限，"
-            "或在“设置游戏/缓存目录”中选择正确的 webCaches 目录。"
-            f"无法读取：{paths}{more}"
-        )
-    if read_errors:
-        path, reason = read_errors[0]
-        return None, f"读取缓存失败：{path}（{reason}）"
-    return None, "缓存里没有抽卡记录 URL——请先在游戏里打开一次「祈愿历史记录」页面，再回来点同步"
-
-
-def gacha_fetch_all(url, known_ids, progress_cb=None):
-    """按 5 种卡池分页拉取全部祈愿记录；增量：某页全部 id 已知则该池提前结束"""
-    p = urllib.parse.urlparse(url)
-    base = f"{p.scheme}://{p.netloc}{p.path}"
-    params = {k: v[0] for k, v in urllib.parse.parse_qs(p.query).items()}
-    out = []
-    for gtype in GACHA_TYPES:
-        end_id = "0"
-        while True:
-            q = dict(params)
-            q.update({"gacha_type": str(gtype), "size": "20", "end_id": end_id})
-            u = base + "?" + urllib.parse.urlencode(q)
-            req = urllib.request.Request(u, headers={"User-Agent": "genshin-roster/1.0"})
-            r = json.loads(urllib.request.urlopen(req, timeout=20).read().decode("utf-8"))
-            if r.get("retcode") != 0:
-                raise RuntimeError(f"祈愿接口 retcode={r.get('retcode')}：请先在游戏里重新打开一次「祈愿历史记录」页面（authkey 约 24 小时过期）")
-            lst = (r.get("data") or {}).get("list") or []
-            out.extend(lst)
-            if progress_cb:
-                progress_cb(gtype, len(out))
-            if len(lst) < 20:
-                break
-            if known_ids and all(x.get("id") in known_ids for x in lst):
-                break                                    # 本页全是已知记录，增量结束
-            end_id = lst[-1]["id"]
-            time.sleep(0.15)                             # 礼貌限速
-    return out
-
-
-def gacha_job_start(known_ids):
-    if GACHA_JOB["running"]:
-        return
-    GACHA_JOB.update({"running": True, "done": False, "error": None, "records": None, "fetched": 0, "log": []})
-    def work():
-        try:
-            url, err = gacha_find_url()
-            if err:
-                raise RuntimeError(err)
-            known = set(known_ids or [])
-            def cb(pool, total):
-                GACHA_JOB["log"] = (GACHA_JOB["log"] + [f"卡池{pool} 已取 {total} 条"])[-5:]
-                GACHA_JOB["fetched"] = total
-            recs = gacha_fetch_all(url, known, cb)
-            GACHA_JOB.update({"done": True, "records": recs, "fetched": len(recs)})
-        except Exception as e:
-            GACHA_JOB.update({"done": True, "error": str(e)})
-        finally:
-            GACHA_JOB["running"] = False
-    threading.Thread(target=work, daemon=True).start()
-
-
-# ---------------- HTTP 服务器 ----------------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):          # 静默访问日志
         pass
@@ -926,8 +688,6 @@ class Handler(BaseHTTPRequestHandler):
                         "secretKey": mask_secret(keys[1]) if keys else "",
                         "authorized": bool(cred and cred.get("access_token")),
                         "expires_at": (cred or {}).get("expires_at")})
-        elif path == "/gacha/config":
-            self._json({"ok": True, "path": gacha_saved_path(), "detected": gacha_cache_base()})
         elif path == "/baidu/authorize-url":
             keys = baidu_keys()
             if not keys:
@@ -976,22 +736,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "content": content, "mtime": m})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
-        elif path == "/gacha/progress":
-            self._json({"ok": True, "running": GACHA_JOB["running"], "done": GACHA_JOB["done"],
-                        "fetched": GACHA_JOB["fetched"], "log": GACHA_JOB["log"][-3:],
-                        "error": GACHA_JOB["error"],
-                        "records": (GACHA_JOB["records"] if GACHA_JOB["done"] and not GACHA_JOB["error"] else None)})
         else:
             self.send_error(404)
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/gacha/sync":
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-            gacha_job_start([str(x) for x in (body.get("known_ids") or [])])
-            self._json({"ok": True, "started": True})
-        elif parsed.path == "/gacha/import":
+        if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            self.send_error(403)
+            return
+        if parsed.path == "/gacha/import":
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
@@ -1006,14 +759,6 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
                 baidu_save_keys(str(body.get("appKey", "")).strip(), str(body.get("secretKey", "")).strip())
                 self._json({"ok": True})
-            except Exception as e:
-                self._json({"ok": False, "error": str(e)})
-        elif parsed.path == "/gacha/path":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-                resolved = gacha_save_path(str(body.get("path", "")).strip())
-                self._json({"ok": True, "path": resolved})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
         elif parsed.path == "/baidu/exchange":
@@ -1102,3 +847,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

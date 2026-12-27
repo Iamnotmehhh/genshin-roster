@@ -482,6 +482,14 @@ details.legend summary { cursor: pointer; }
 #afRecycleList .af-rc-item { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 12px; flex-wrap: wrap; }
 .af-chars-full { white-space: normal; color: var(--text); font-size: 12px; line-height: 1.8; }
 .af-chars-toggle b { color: var(--accent); }
+#afTableArea, #gachaTableArea, #tableArea {overflow-x:auto}
+@media(max-width:760px){
+  main{padding:12px}
+  .header-row,.toolbar-row{flex-wrap:wrap}
+  #calcPanel{width:min(400px,100vw)}
+  body.calc-open{padding-right:0}
+  .gacha-pool-grid{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -542,7 +550,7 @@ details.legend summary { cursor: pointer; }
 <main id="pageFilter" style="display:none;">
   <div class="toolbar-row">
     <span class="af-label" title="口径 = 「1 个词条」以什么为准。圣遗物每次强化的数值是随机的：最大档口径把一次强化的最大值记为 1 词条（暴击率3.9%、暴伤7.8%、大攻/大生5.8%、大防7.3%、充能6.5%、精通23、小攻19、小生299、小防23），与记录页「词条计算器」一致；平均档口径把一次强化的平均值记为 1 词条（约为最大值的85%，如暴击率3.3%）。两种口径只差固定比例，判定阈值会自动换算，结论一致；推荐最大档。">口径</span>
-    <select id="afScale" title="最大档=一次强化的最大值记 1 词条（与词条计算器一致，推荐）；平均档=一次强化的平均值记 1 词条（约为最大值的85%）。两种口径判定结论一致，阈值自动换算">
+    <select id="afScale" title="最大档=一次强化的最大值记 1 词条（与词条计算器一致，推荐）；平均档=一次强化的平均值记 1 词条（约为最大值的85%）。临界值附近判定可能不同，阈值自动换算">
       <option value="max">最大档（推荐）</option>
       <option value="avg">平均档</option>
     </select>
@@ -581,7 +589,7 @@ details.legend summary { cursor: pointer; }
   <details class="legend" style="margin-top:6px;">
     <summary>名词解释与判定规则（口径 / 阶段 / 折算词条数 / 流派 / 五道闸门 / 角色特例…）</summary>
     <div>
-      <b>口径：最大档 / 平均档</b> —— 圣遗物每次强化副词条的数值是随机的。「最大档」把一次强化的<b>最大值</b>记为 1 词条（暴击率 3.9%、暴伤 7.8%、大攻/大生 5.8%、大防 7.3%、充能 6.5%、精通 23、小攻 19、小生 299、小防 23），与记录页「词条计算器」一致；「平均档」把一次强化的<b>平均值</b>记为 1 词条（约为最大值的 85%，如暴击率 3.3%）。两者只差固定比例，判定阈值自动换算，结论一致，推荐最大档。<br>
+      <b>口径：最大档 / 平均档</b> —— 圣遗物每次强化副词条的数值是随机的。「最大档」把一次强化的<b>最大值</b>记为 1 词条（暴击率 3.9%、暴伤 7.8%、大攻/大生 5.8%、大防 7.3%、充能 6.5%、精通 23、小攻 19、小生 299、小防 23），与记录页「词条计算器」一致；「平均档」把一次强化的<b>平均值</b>记为 1 词条（约为最大值的 85%，如暴击率 3.3%）。阈值按平均比例换算，临界值附近判定可能不同，推荐最大档。<br>
       <b>阶段：新手 / 中期 / 毕业</b> —— 不是角色等级，是<b>清理仓库的松紧度</b>。新手（AR45 前、刚起步）：保留线 6.5 / 观察线 3.5，宁滥勿缺；中期（主力刷本期）：保留线 8.0 / 观察线 5.5；毕业（主力成型、腾仓库）：保留线 9.0 / 观察线 6.0，严进宽出。同一件圣遗物在不同阶段可能得到不同判定。<br>
       <b>折算词条数（这条数值相当于几条副词条）</b> —— 不同词条没法直接比大小（暴击率 3.9% 和精通 23 点谁好？），所以统一折算成"相当于几条副词条"再比：暴击率 3.9%、暴伤 7.8%、大攻/大生 5.8%、充能 6.5%、精通 23 点都算 1 条。双暴合计 = 暴击率折算 + 暴伤折算。<br>
       <b>流派 / 归属流派</b> —— 全角色收敛为 9 种养成流派：主C攻击双暴 / 主C生命双暴 / 主C防御双暴 / 副C后台 / 精通触发 / 充能辅助 / 治疗 / 护盾生存 / 蒸发融化反应C。圣遗物对所有流派打分取最高，最高的就是"归属流派"——它回答"这件该给谁"。<br>
@@ -597,22 +605,15 @@ details.legend summary { cursor: pointer; }
 <!-- ============ 抽卡记录页（祈愿历史同步与统计） ============ -->
 <main id="pageGacha" style="display:none;">
   <div class="toolbar-row">
-    <button id="btnGachaSync" class="primary">🎴 从游戏同步</button>
     <button id="btnGachaCsv">导出 CSV</button>
-    <button id="btnGachaImport">导入 Excel/CSV</button>
+    <button id="btnGachaImport" class="primary">导入 Excel/CSV</button>
     <input id="gachaImportFile" type="file" accept=".xlsx,.xls,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;">
-    <span class="hint" id="gachaStatus" style="flex:1;">需要在这台电脑上安装原神，并先在游戏里打开一次「祈愿历史记录」页面</span>
-    <button id="btnGachaPath">设置游戏/缓存目录</button>
+    <span class="hint" id="gachaStatus" style="flex:1;">仅从文件导入，原有记录会保留</span>
   </div>
   <div class="gacha-options">
     <label class="hint">卡池 <select id="gachaPoolFilter" style="max-width:130px;"></select></label>
     <label class="gacha-hide-three"><input type="checkbox" id="gachaHideThree"><span>隐藏三星记录</span></label>
     <span class="hint">仅影响下方记录列表，不会删除已导入的数据或改变统计结果</span>
-  </div>
-  <div id="gachaPathArea" class="hint" style="margin-top:6px;display:none;">
-    <input id="gachaPathInput" placeholder="输入原神游戏目录或 webCaches 目录" style="width:min(420px,80vw);">
-    <button id="btnGachaPathSave">保存目录</button>
-    <span id="gachaPathStatus"></span>
   </div>
   <div class="af-stats" id="gachaStats"></div>
   <div id="gachaTableArea"></div>
@@ -924,7 +925,7 @@ details.legend summary { cursor: pointer; }
 <!-- ============ 圣遗物分配优化器弹窗 ============ -->
 <dialog id="allocDialog">
   <div class="dialog-body" style="max-height:82vh;overflow-y:auto;">
-    <h2>圣遗物分配优化</h2>
+    <h2>圣遗物分配优化</h2><p class="hint">按有效副词条加权分配。总收益为精确解，均衡方案为近似解。请另行核对主词条与套装。</p>
     <div class="hint">
       场景：多个角色用同一套圣遗物，手里还有多余的散件。把所有散件的副词条录入，
       自动搜索一种分配，让<b>每角色 4 件、收益最低的那个人也尽量高</b>（最优平衡）。<br>
@@ -3673,59 +3674,7 @@ function betterSum(a, b) {
   return a.reduce((x, y) => x + y, 0) > b.reduce((x, y) => x + y, 0) + 1e-9;
 }
 
-/* 单部位最优分配：N 个角色每人恰好一件（M 件不够时部分角色轮空）。
-   规模小时穷举精确最优；太大时贪心+爬山兜底。 */
-function bestSlotAssign(slotScores, compare) {
-  const N = slotScores.length, M = slotScores[0].length;
-  if (GenshinAllocation.estimateSearchStates(N, M, 150000) <= 150000) {
-    let best = null, bestTotals = null;
-    const assign = new Array(N).fill(-1);
-    const used = new Set();
-    const rec = (i, sums) => {
-      if (i === N) {
-        if (best === null || compare(sums, bestTotals)) { best = [...assign]; bestTotals = [...sums]; }
-        return;
-      }
-      for (let p = -1; p < M; p++) {
-        if (p >= 0 && used.has(p)) continue;
-        assign[i] = p;
-        if (p >= 0) used.add(p);
-        sums[i] = p >= 0 ? slotScores[i][p] : 0;
-        rec(i + 1, sums);
-        if (p >= 0) used.delete(p);
-      }
-    };
-    rec(0, new Array(N).fill(0));
-    return best;
-  }
-  /* 贪心+爬山兜底 */
-  let assign = new Array(N).fill(-1);
-  const used = new Set();
-  for (let i = 0; i < N; i++) {
-    let bi = -1, bv = -1;
-    for (let p = 0; p < M; p++) if (!used.has(p) && slotScores[i][p] > bv) { bv = slotScores[i][p]; bi = p; }
-    if (bi >= 0) { assign[i] = bi; used.add(bi); }
-  }
-  let improved = true, guard = 0;
-  const totals = () => assign.map((p, i) => p >= 0 ? slotScores[i][p] : 0);
-  while (improved && guard++ < 200) {
-    improved = false;
-    const t0 = totals();
-    outer:
-    for (let c1 = 0; c1 < N; c1++) for (let c2 = 0; c2 < N; c2++) {
-      if (c1 === c2) continue;
-      for (let p = 0; p < M; p++) {
-        if (used.has(p) || p === assign[c1]) continue;
-        const old = assign[c1];
-        assign[c1] = p;
-        const t1 = totals();
-        if (compare(t1, t0)) { used.delete(old); if (p >= 0) used.add(p); improved = true; break outer; }
-        assign[c1] = old;
-      }
-    }
-  }
-  return assign;
-}
+function bestSlotAssign(scores) { return GenshinAllocation.maxAssignment(scores); }
 
 /* 平衡模式：五部位联合爬山（每部位内交换/替换，比较各角色总收益）
    注意：assign[ci][slot] 存的是该件在【全池 allocPool】里的下标，渲染和调整清单都按全池下标取件 */
@@ -3834,7 +3783,7 @@ function planMoves(recs, pool, assign) {
   }
   /* 有归属但落选的件 → 摘下入池 */
   pool.forEach((piece, pi) => {
-    if (piece.owner && !usedIdx.has(pi))
+    if (piece.owner && recs.some(r=>r.name===piece.owner) && !usedIdx.has(pi))
       moves.push(`摘下入池：${SLOT_NAMES[piece.slot] || piece.slot}（${pieceShort(piece)}）：原 ${escapeHtml(piece.owner)}`);
   });
   return moves;
@@ -5420,8 +5369,9 @@ function init() {
         return "pushed";
       }
       if (decision === "conflict") {
-        const useCloud = silent ? true :
-          await askConfirm("云端和本地都有改动（冲突）。云端备份：" + fmt(mtime) + "；本地最后改动：" + fmt(localChangeMs / 1000) + "。【确定】= 采用云端覆盖本地；【取消】= 用本地覆盖云端。被覆盖的数据会先存到本机自动备份；若备份失败，本次覆盖会取消。");
+        if (silent) { setStatus("云备份有冲突，请打开云备份处理", "error"); return "conflict"; }
+        const useCloud = confirm("两端均有改动。确定使用云端覆盖本机？取消后可选择上传本机数据。");
+        if (!useCloud && !confirm("使用本机覆盖云端？取消将停止同步。")) return "cancelled";
         if (useCloud) {
           const p = await baiduPullContent();
           const legacy = requireBackupApply(p.content);
@@ -5520,9 +5470,10 @@ function init() {
     }
     const ok = await askConfirm("确认同步 " + data.characters.length + " 个角色、圣遗物 " + poolN + " 件？", lines);
     if (!ok) return false;
+    if (!snapshotBackup(true,"展柜同步前")) throw Error("备份失败，已取消同步");
     for (const c of data.characters) {
       const exist = db.characters.find(d => d.name === c.name);
-      if (exist) { const keep = exist.effAttrs; Object.assign(exist, c, { effAttrs: keep }); }
+      if (exist) { for (const key of ["level","weapon","weaponLevel","constellation","talents"]) if (c[key] != null) exist[key] = c[key]; }
       else {
         const lib = CHAR_LIB[c.name];   // 新角色自动带出元素/武器类型/星级（与 Excel 导入同口径）
         db.characters.push({ id: "c" + Date.now() + Math.random().toString(36).slice(2, 6), acquired: todayYYMMDD(), ...c, notes: "",
@@ -5552,7 +5503,14 @@ function init() {
         art.subs = art.subs.filter(x => x.stat && Number.isFinite(x.value) && x.value > 0);
         try {
           AF.validateArt(afToEngine(art));
-          afData.list = afData.list.filter(a => !(a.owner === piece.owner && a.slot === piece.slot));
+          const old = afData.list.find(a => a.owner === piece.owner && a.slot === piece.slot);
+          if (old) {
+            if (old.locked) {
+              const signature = a => JSON.stringify([a.main,a.level,a.set,a.subs.map(x=>x.stat+x.value).sort()]);
+              if (signature(old) !== signature(art)) old.owner = null;
+              else continue;
+            } else { art.id = old.id; afData.list.splice(afData.list.indexOf(old),1); }
+          }
           afData.list.push(art);
           filterAdded++;
         } catch (e) { filterSkip++; }
@@ -5565,7 +5523,7 @@ function init() {
         if (setUnmatched) msg += "；另有 " + setUnmatched + " 件的套装名未匹配到米游社官方套装库（先点「更新角色库」刷新官方数据，再重新同步即可对齐）";
         alert(msg);
       }
-      if (filterSkip) alert("圣遗物筛选：" + filterAdded + " 件加入，" + filterSkip + " 件因数据不完整跳过");
+      
     }
     if (opts.alloc) {
       for (const piece of data.pool) {
@@ -5583,8 +5541,8 @@ function init() {
         rec.substats = raw;
       }
     }
-    saveAll(); render(); refreshDatalists(); saveAlloc();
-    alert("同步完成：" + data.characters.length + " 个角色、圣遗物 " + data.pool.length + " 件已进池");
+    if (!saveAll() || !saveAlloc() || (opts.filter && !afSave())) throw Error("部分数据未保存，请检查存储空间或恢复同步前快照");
+    render(); refreshDatalists();
     return true;
   }
   document.getElementById("btnUidSync").onclick = async () => {
@@ -5592,18 +5550,12 @@ function init() {
     const st = document.getElementById("mhyStatus");
     const uid = document.getElementById("syncUid").value.trim();
     if (!/^\d{9}$/.test(uid)) { st.textContent = "请输入 9 位数字 UID"; return; }
-    setActiveAccountUid(uid);
+    const bound = activeAccountUid() || db.accountUid;
+    if (bound && bound !== uid) { st.textContent = "当前档案已绑定其他 UID，已停止同步，以免混合记录。"; return; }
     st.textContent = "正在从 Enka 展柜拉取（多线路，最长约 1 分钟）……";
     const btn = document.getElementById("btnUidSync");
     btn.disabled = true;
     try {
-      try {
-        const stBaidu = await fetch("/baidu/status").then(r => r.json());
-        if (stBaidu.hasKey && stBaidu.authorized) {
-          st.textContent = "正在拉取该 UID 的百度云备份……";
-          await baiduSyncNow(true);
-        }
-      } catch (e) {}
       const refresh = document.getElementById("syncRefresh").checked ? "&refresh=1" : "";
       const data = await fetch("/uid/sync?uid=" + encodeURIComponent(uid) + refresh,
         { signal: AbortSignal.timeout(90000) }).then(r => r.json());
@@ -5614,11 +5566,9 @@ function init() {
       };
       const ok = await applySyncData(data, opts);
       if (ok) {
-        try {
-          const stBaidu = await fetch("/baidu/status").then(r => r.json());
-          if (stBaidu.hasKey && stBaidu.authorized) await baiduPushContent();
-        } catch (e) {}
-        st.textContent = "✅ 展柜同步完成（该 UID 的云备份已更新；数据缓存 6 小时）";
+        setActiveAccountUid(uid);
+        markLocalDataChanged();
+        st.textContent = "展柜已更新。可在云备份中手动同步。";
       } else {
         st.textContent = "已取消";
       }
@@ -5741,9 +5691,8 @@ document.addEventListener("DOMContentLoaded", init);
     if (byTime) return byTime;
     const bySource = Number(a.source_index || 0) - Number(b.source_index || 0);
     if (bySource) return bySource;
-    const ai = /^\d+$/.test(String(a.id)) ? Number(a.id) : 0;
-    const bi = /^\d+$/.test(String(b.id)) ? Number(b.id) : 0;
-    return ai - bi;
+    const x=String(a.id), y=String(b.id);
+    return x.length-y.length || (x<y?-1:x>y?1:0);
   }
   function gachaDisplayDate(value) {
     const time = String(value || "").trim();
@@ -5793,7 +5742,7 @@ document.addEventListener("DOMContentLoaded", init);
       recs.length + '</b> 抽，五星 <b>' + total5 + '</b> 个</div>' +
       '<div class="gacha-pool-grid">' + poolCards + '</div>';
     if (!recs.length) {
-      tableBox.innerHTML = '<div class="hint">还没有抽卡记录。点「🎴 从游戏同步」或导入 Excel/CSV 添加记录。</div>';
+      tableBox.innerHTML = '<div class="hint">还没有抽卡记录。导入 Excel/CSV 添加记录。</div>';
       return;
     }
     const pf = sel.value;
@@ -5856,12 +5805,18 @@ document.addEventListener("DOMContentLoaded", init);
       const j = await resp.json();
       if (!j.ok) throw new Error(j.error || "导入失败");
       const exist = new Map(gachaRecords().map(r => [String(r.id), r]));
+      // Match occurrences, preserving repeated items within a ten-pull.
+      const key = r => JSON.stringify([String(r.gacha_type),String(r.time).trim(),r.name,Number(r.rank_type)]);
+      const counts = new Map();
+      for(const r of exist.values()) counts.set(key(r),(counts.get(key(r))||0)+1);
       let added = 0, corrected = 0;
       for (const r of j.records) {
         const incoming = { ...r };
         const legacyId = String(incoming.legacy_id || "");
         delete incoming.legacy_id;
         const id = String(incoming.id);
+        const remaining = counts.get(key(r)) || 0;
+        if(remaining) { counts.set(key(r),remaining-1); continue; }
         if (legacyId && exist.has(legacyId)) {
           exist.delete(legacyId);
           exist.set(id, incoming);
@@ -5882,52 +5837,6 @@ document.addEventListener("DOMContentLoaded", init);
     } finally {
       e.target.value = "";
     }
-  };
-  document.getElementById("btnGachaSync").onclick = async () => {
-    const st = document.getElementById("gachaStatus");
-    try {
-      st.textContent = "正在读取游戏缓存……";
-      const known = gachaRecords().map(r => r.id);
-      const j = await fetch("/gacha/sync", { method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ known_ids: known }) }).then(r => r.json());
-      if (!j.ok) throw new Error(j.error || "启动失败");
-      while (true) {
-        await new Promise(r => setTimeout(r, 1200));
-        const p = await fetch("/gacha/progress").then(r => r.json());
-        if (p.error) throw new Error(p.error);
-        if (p.running) { st.textContent = "拉取中：已获取 " + p.fetched + " 条（" + (p.log[p.log.length - 1] || "") + "）……"; continue; }
-        if (!p.records) throw new Error(p.error || "未获取到记录");
-        const exist = new Set(gachaRecords().map(r => r.id));
-        const newOnes = p.records.filter(r => !exist.has(r.id));
-        db.gachaWishes = { records: gachaRecords().concat(newOnes).sort(gachaSortAsc) };
-        saveAll(); gachaRender();
-        st.textContent = "✅ 同步完成：接口返回 " + p.records.length + " 条，新增 " + newOnes.length + " 条";
-        break;
-      }
-    } catch (e) { st.innerHTML = '<span style="color:var(--warn-red);">' + escapeHtml(e.message) + '</span>'; }
-  };
-  document.getElementById("btnGachaPath").onclick = async () => {
-    const area = document.getElementById("gachaPathArea");
-    area.style.display = area.style.display === "none" ? "" : "none";
-    if (area.style.display === "") {
-      try {
-        const j = await fetch("/gacha/config").then(r => r.json());
-        document.getElementById("gachaPathInput").value = j.path || j.detected || "";
-        document.getElementById("gachaPathStatus").textContent = j.detected ? "已检测到缓存目录" : "未检测到，请填写目录";
-      } catch (e) {
-        document.getElementById("gachaPathStatus").textContent = "助手未响应";
-      }
-    }
-  };
-  document.getElementById("btnGachaPathSave").onclick = async () => {
-    const path = document.getElementById("gachaPathInput").value.trim();
-    const st = document.getElementById("gachaPathStatus");
-    if (!path) { st.textContent = "请填写目录"; return; }
-    const j = await fetch("/gacha/path", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ path })
-    }).then(r => r.json());
-    st.textContent = j.ok ? "目录已保存" : (j.error || "目录无效");
   };
 </script>
 
@@ -6306,7 +6215,10 @@ function expectedGain(art, T) {
   const nRem = Math.ceil((20 - (art.level ?? 20)) / 4);
   const lines = (art.subs || []).map(s => s.stat);
   if (!lines.length || nRem <= 0) return { eds: 0, nRem };
-  const meanW = lines.reduce((a, st) => a + (T.weights[st] || 0), 0) / lines.length;
+  const meanW = lines.reduce((a, st) => {
+    const parent = FLAT_FOLD[st] ? '大'+st.slice(1) : st;
+    return a + (T.weights[parent] || 0) * (FLAT_FOLD[st] || 1);
+  }, 0) / lines.length * scoreArtifact(art,T,{}) / 3;
   return { eds: nRem * 0.85 * 0.9 * meanW, nRem };
 }
 
@@ -6392,7 +6304,7 @@ function judge(artInput, opts = {}) {
       const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
       let best = -1, bestT = null;
       for (const T of pool) {
-        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
         if (s > best) { best = s; bestT = T; }
       }
       if (bestT) ref = { score: best, tag: bestT.tag, tid: bestT.id,
@@ -6410,7 +6322,7 @@ function judge(artInput, opts = {}) {
       const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
       let best = -1, bestT = null;
       for (const T of pool) {
-        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+        const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
         if (s > best) { best = s; bestT = T; }
       }
       if (bestT) ref = { score: best, tag: bestT.tag, tid: bestT.id,
@@ -6425,8 +6337,18 @@ function judge(artInput, opts = {}) {
   let best = -1, bestT = null;
   for (const T of pool) {
     /* 套装适配分参与 argmax：不同流派推荐不同，骑墙件的归属可能因套装改变（正确行为） */
-    const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, T, opts.setDB, owned).bonus;
+    const s = scoreArtifact(art, charEff(T, char), eq) + setBonus(art, charEff(T,char), opts.setDB, owned).bonus;
     if (s > best) { best = s; bestT = T; }
+  }
+  // An eligible archetype must not be hidden by a higher raw score.
+  const threshold = t => CFG.threshold_class[t.cls].keep * CFG.account_stage[stage].keep * k;
+  if (best < threshold(bestT)) {
+    let ratio = 1;
+    for (const t of pool) {
+      const template = charEff(t,char);
+      const score = scoreArtifact(art,template,eq) + setBonus(art,template,opts.setDB,owned).bonus;
+      if (score / threshold(t) >= ratio) { bestT=t; best=score; ratio=score/threshold(t); }
+    }
   }
   const cls = CFG.threshold_class[bestT.cls];
   const stg = CFG.account_stage[stage];
@@ -6437,7 +6359,7 @@ function judge(artInput, opts = {}) {
   const erLow = bestT.er_need === '低' && (eq['充能'] || 0) >= 2 &&
                 !(char && char.ow && char.ow['充能'] === 0);
   /* v2.3 套装适配：对归属流派重算一遍以取详情（加分已在 argmax 中计入） */
-  const setB = setBonus(art, bestT, opts.setDB, owned);
+  const setB = setBonus(art, charEff(bestT,char), opts.setDB, owned);
   const hint = (erLow ? '｜⚠该流派充能需求低，充能词条可能溢出' : '') +
                (setOn ? '｜含凑套修正（观察线×0.85）' : '') +
                (setB.label ? `｜套装适配 +${setB.bonus.toFixed(2)}（${setB.label}）` : '') +
@@ -6447,7 +6369,7 @@ function judge(artInput, opts = {}) {
   const level = art.level ?? 20;
   let effScore = best, conf = null, eds = 0;
   if (level < 20) {
-    ({ eds } = expectedGain(art, bestT));
+    ({ eds } = expectedGain(art, charEff(bestT,char)));
     effScore = best + eds;
     conf = level <= 4 ? '低' : level <= 12 ? '中' : '高';
   }
@@ -6482,12 +6404,19 @@ function bestFit(artInput, opts = {}) {
     for (const T of pool) {
       let b = 0;
       if (mode !== 'solo' && art.set) {
-        b = setBonus(art, T, opts.setDB, mode === 'pc2' ? 2 : 4, mode === 'pc4').bonus;
+        b = setBonus(art, charEff(T,char), opts.setDB, mode === 'pc2' ? 2 : 4, mode === 'pc4').bonus;
       }
       const s = scoreArtifact(art, charEff(T, char), eq) + b;
       if (s > best) { best = s; bestT = T; }
     }
-    const chars = bestT ? CFG.char_map.filter(c => c.t.includes(bestT.id)).map(c => c.n) : [];
+    const element = art.main.match(/^([火水雷冰风岩草])元素伤害加成/)?.[1];
+    const chars = bestT ? (char ? [char] : CFG.char_map)
+      .filter(c => c.t.includes(bestT.id) && (!element || c.el===element))
+      .map(c => {
+        const t=charEff(bestT,c);
+        const bonus=mode==='solo'?0:setBonus(art,t,opts.setDB,mode==='pc2'?2:4,mode==='pc4').bonus;
+        return {name:c.n,value:scoreArtifact(art,t,eq)+bonus};
+      }).filter(c=>c.value>0).sort((a,b)=>b.value-a.value).map(c=>c.name) : [];
     return { score: best, tag: bestT ? bestT.tag : '—', chars };
   };
   return { solo: fit('solo'), pc2: fit('pc2'), pc4: fit('pc4') };
@@ -6504,10 +6433,13 @@ function scoreDetail(artInput, opts = {}) {
   const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
   let best = -1, bestT = null, bestSet = null;
   for (const T of pool) {
-    const sb = setBonus(art, T, opts.setDB, owned);
+    const sb = setBonus(art, charEff(T,char), opts.setDB, owned);
     const s = scoreArtifact(art, charEff(T, char), eq) + sb.bonus;
     if (s > best) { best = s; bestT = T; bestSet = sb; }
   }
+  const result = judge({...art,locked:false},opts);
+  bestT = charEff(pool.find(t=>t.id===result.tid) || bestT,char);
+  bestSet = setBonus(art,bestT,opts.setDB,owned);
   /* 主词条匹配度（与 scoreArtifact 同逻辑，展开成可读文本） */
   let fMain, mainMatch;
   if (FIXED_SLOTS[art.slot]) { fMain = 1; mainMatch = "花/羽主词条固定，匹配度 1"; }
@@ -6845,8 +6777,12 @@ function afComputeAll() {
   const stage = document.getElementById("afStage").value;
   const charName = afViewChar || undefined;
   /* 套装库存：筛选列表全量统计（含保护/观察等），供引擎按凑套进度给套装配分打折 */
-  const setInv = {};
-  afData.list.forEach(a => { if (a.set) setInv[a.set] = (setInv[a.set] || 0) + 1; });
+  const slots = new Map();
+  for(const a of afData.list) if(a.set) {
+    if(!slots.has(a.set)) slots.set(a.set,new Set());
+    slots.get(a.set).add(a.slot);
+  }
+  const setInv = Object.fromEntries([...slots].map(([k,v])=>[k,v.size]));
   const judgeAll = (setCounts) => afData.list.map(a => {
     try { return { art: a, v: AF.judge(afToEngine(a), { scale, stage, char: charName, setCounts, setDB: AF_SET_DB, setInv }) }; }
     catch (e) { return { art: a, v: { state: "错误", why: e.message, score: null, tag: null, chars: [] } }; }
@@ -6858,7 +6794,7 @@ function afComputeAll() {
   /* 三场景归属推荐：散件 / 只吃2件套 / 凑成4件套，各场景独立 argmax（不看真实库存） */
   const fitOpts = { scale, setDB: AF_SET_DB, char: charName || undefined };
   res.forEach(r => { try { r.fit = AF.bestFit(afToEngine(r.art), fitOpts); } catch (e) { r.fit = null; } });
-  res.forEach(r => { try { r.detail = AF.scoreDetail(afToEngine(r.art), { scale, setDB: AF_SET_DB, setInv, char: charName || undefined }); } catch (e) { r.detail = null; } });
+  res.forEach(r => { try { r.detail = AF.scoreDetail(afToEngine(r.art), { scale, stage, setDB: AF_SET_DB, setInv, char: charName || undefined }); } catch (e) { r.detail = null; } });
   afCache = res;
   return res;
 }
@@ -6958,7 +6894,7 @@ function afShowStateHelp(state) {
 }
 
 function afRender() {
-  let res = afComputeAll();
+  let res = arguments[0] === "display" ? afCache : afComputeAll();
   /* ② 归属/套装过滤（只影响表格与统计显示，凑套计算仍用全量） */
   const ownerSel = document.getElementById("afOwnerFilter");
   const setSel = document.getElementById("afSetFilter");
@@ -7049,8 +6985,8 @@ function afRender() {
 })()}</td>
           <td class="af-why" title="${escapeHtml(v.why || "")}">${escapeHtml(v.why || "")}</td>
           <td style="white-space:nowrap;">${lockBtn}
-            <button type="button" title="移入回收站（30天冷静期）" onclick="afToRecycle('${a.id}')">♻</button>
-            <button type="button" class="danger" title="直接删除" onclick="afRemove('${a.id}')">×</button></td>
+            <button type="button" title="移入回收站（30天冷静期）" ${a.locked?"disabled":""} onclick="afToRecycle('${a.id}')">♻</button>
+            <button type="button" class="danger" title="直接删除" ${a.locked?"disabled":""} onclick="afRemove('${a.id}')">×</button></td>
         </tr>`;
       }).join("") + `</tbody></table>`;
   afRenderRecycle();
@@ -7073,13 +7009,13 @@ function afRenderRecycle() {
           <span class="${expired ? "" : "hint"}" style="${expired ? "color:var(--warn-red);font-weight:bold;" : ""}">
             ${expired ? "已过 30 天，可确认分解" : "剩 " + days + " 天"}（入站 ${new Date(it.at).toLocaleDateString()}）</span>
           <button type="button" onclick="afRestore('${it.id}')">恢复</button>
-          <button type="button" class="danger" onclick="afDestroy('${it.id}')">确认分解</button>
+          <button type="button" class="danger" ${expired && !it.art.locked ? "" : "disabled"} onclick="afDestroy('${it.id}')">确认分解</button>
         </div>`;
       }).join("");
 }
 function afToRecycle(id) {
   const i = afData.list.findIndex(a => a.id === id);
-  if (i < 0) return;
+  if (i < 0 || afData.list[i].locked) return;
   afData.recycle.push({ id: "rc" + Date.now() + Math.random().toString(36).slice(2, 5), art: afData.list[i], at: Date.now() });
   afData.list.splice(i, 1);
   afSave(); afRender();
@@ -7093,7 +7029,7 @@ function afRestore(id) {
 }
 function afDestroy(id) {
   const it = afData.recycle.find(x => x.id === id);
-  if (!it) return;
+  if (!it || it.art.locked || !(Date.now()-it.at >= 30*86400000)) return;
   if (!confirm(`确认永久分解这件圣遗物吗？\n${it.art.slot}｜${afSubShow(it.art)}\n（此操作不可恢复）`)) return;
   afData.recycle = afData.recycle.filter(x => x.id !== id);
   afSave(); afRender();
@@ -7107,14 +7043,15 @@ function afToggleLock(id) {
 function afRemove(id) {
   const a = afData.list.find(x => x.id === id);
   if (!a) return;
+  if (a.locked) return;
   if (!confirm("直接删除这件圣遗物？（不经回收站；候选狗粮建议用 ♻ 走 30 天冷静期）")) return;
   afData.list = afData.list.filter(x => x.id !== id);
   afSave(); afRender();
 }
 function afClearList() {
   if (afData.list.length === 0) return;
-  if (!confirm("清空筛选列表？（回收站不受影响）")) return;
-  afData.list = [];
+  if (!confirm("清空未锁定的筛选记录？（回收站不受影响）")) return;
+  afData.list = afData.list.filter(a=>a.locked);
   afSave(); afRender();
 }
 
@@ -7246,7 +7183,7 @@ function initAF() {
   function afCalcCollect() {
     const slot = document.getElementById("afCalcSlot").value;
     const main = document.getElementById("afCalcMain").value;
-    const level = Number(document.getElementById("afCalcLevel").value) || 20;
+    const level = Number(document.getElementById("afCalcLevel").value || 20);
     const setRaw = document.getElementById("afCalcSet").value.trim();
     const set = setRaw ? afMatchSet(setRaw) : null;
     const subs = [];
@@ -7314,7 +7251,7 @@ function initAF() {
   }
   afCalcSyncMains();
   afCalcScoreRender();
-  ["afOwnerFilter", "afSetFilter"].forEach(id => document.getElementById(id).addEventListener("change", afRender));
+  ["afOwnerFilter", "afSetFilter"].forEach(id => document.getElementById(id).addEventListener("change", () => afRender("display")));
   document.getElementById("btnAfClear").onclick = afClearList;
   /* 可穿角色：点击展开/收起完整名单（展开后点名单末尾「▲ 收起」或名单本身即可收回） */
   document.getElementById("afTableArea").addEventListener("click", e => {
@@ -7334,3 +7271,4 @@ function initAF() {
 </script>
 </body>
 </html>
+

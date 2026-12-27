@@ -3520,6 +3520,7 @@ function saveAlloc() {
   try {
     localStorage.setItem(ALLOC_LS_KEY, JSON.stringify({ pool: allocPool, chars: allocCharIds }));
     markLocalDataChanged();
+    if (!suppressLocalChangeMark && fileHandle) queueFileSave();
     return true;
   } catch (e) {
     reportStorageFailure("保存分配器数据失败", e);
@@ -3908,9 +3909,11 @@ let fileHandle = null;            // 已连接的数据文件句柄（File Syste
    ========================================================================== */
 const LS_KEY = "genshin-roster-data";
 let suppressLocalChangeMark = false;
+let editRevision = 0;
 
 function markLocalDataChanged() {
   if (suppressLocalChangeMark) return;
+  editRevision++;
   const changedAt = Date.now();
   let markerSaved = true;
   try {
@@ -4031,7 +4034,7 @@ function applyBackupData(input, options = {}) {
     suppressLocalChangeMark = previousSuppress;
   }
   if (options.markChanged !== false) markLocalDataChanged();
-  if (fileHandle) writeFile().catch(err => setStatus("写入文件失败：" + err.message, "error"));
+  if (fileHandle) queueFileSave();
   render();
   refreshDatalists();
   if (typeof afRender === "function") afRender();
@@ -4047,8 +4050,7 @@ function saveAll(markChanged = true, writeConnectedFile = true) {
   }
   if (saved && markChanged) markLocalDataChanged();
   // 2) 再写数据文件（如果有连接）
-  if (writeConnectedFile && fileHandle)
-    writeFile().catch(err => setStatus("写入数据文件失败：" + err.message, "error"));
+  if (writeConnectedFile && fileHandle) queueFileSave();
   return saved;
 }
 
@@ -4063,6 +4065,7 @@ function saveBackupSnapshot(data, label, force) {
     let migrated = false;
     for (const entry of arr) {
       try {
+        if (typeof entry.data === "string" && !entry.data.includes('"gachaWishes"') && !entry.data.includes("\\u")) continue;
         const clean = GenshinBackup.sanitizeBackupPayload(entry.data);
         if (clean !== entry.data) {
           entry.data = clean;
@@ -4136,10 +4139,31 @@ function restoreBackup(i) {
   } catch (e) { alert("恢复失败：" + e.message); }
 }
 
-async function writeFile() {
-  const writable = await fileHandle.createWritable();
-  await writable.write(JSON.stringify(createBackupData(), null, 2));
-  await writable.close();
+// 串行提交文件。失败只影响当前写入，后续保存可继续。
+let fileWrites = Promise.resolve();
+function writeFile(target = fileHandle) {
+  const task = fileWrites.then(async () => {
+    const content = JSON.stringify(createBackupData(), null, 2);
+    const writable = await target.createWritable();
+    try {
+      await writable.write(content);
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(); } catch {}
+      throw error;
+    }
+  });
+  fileWrites = task.catch(() => {});
+  return task;
+}
+let fileSavePending = false;
+function queueFileSave() {
+  if (fileSavePending) return;
+  fileSavePending = true;
+  queueMicrotask(() => {
+    fileSavePending = false;
+    if (fileHandle) writeFile().catch(err => setStatus("写入数据文件失败：" + err.message, "error"));
+  });
 }
 
 function setStatus(text, cls) {
@@ -4156,12 +4180,17 @@ async function connectFile() {
     return;
   }
   try {
-    fileHandle = await showSaveFilePicker({
+    const selected = await showSaveFilePicker({
       suggestedName: "genshin-roster.json",
       types: [{ description: "JSON 数据文件", accept: { "application/json": [".json"] } }]
     });
-    await writeFile();
-    await saveHandle(fileHandle);
+    if ((await selected.getFile()).size && !confirm("将用本机数据覆盖所选文件。若要读取已有数据，请取消并使用导入备份。继续吗？")) return;
+    const revision = editRevision;
+    await writeFile(selected);
+    fileHandle = selected;
+    document.getElementById("storageStatus").onclick = null;
+    if (revision !== editRevision) queueFileSave();
+    await saveHandle(selected);
     setStatus("已连接：" + fileHandle.name + "，改动自动保存", "connected");
   } catch (e) {
     if (e.name !== "AbortError") reportStorageFailure("连接数据文件失败", e);
@@ -4195,25 +4224,27 @@ async function restoreHandle() {
       const rq = tx.objectStore("handles").get("dataFile");
       rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null);
     });
-    if (h) {
-      fileHandle = h;
+    if (h && !fileHandle) {
       setStatus("上次使用：" + h.name + "，点此重新授权", "");
       document.getElementById("storageStatus").onclick = async () => {
-        const ok = await h.requestPermission({ mode: "readwrite" });
-        if (ok === "granted") {
-          // 授权后：以文件里的内容为准（它是最新的云盘版本）
-          try {
-            const file = await h.getFile();
-            const legacy = applyBackupData(await file.text(), {
+        try {
+            const ok = await h.requestPermission({ mode: "readwrite" });
+            if (ok !== "granted" || fileHandle) return;
+            const content = await (await h.getFile()).text();
+            if (fileHandle) return;
+            GenshinBackup.parseBackupPayload(content);
+            if (!confirm("读取文件将覆盖本机对应数据，并先保存本机快照。继续吗？")) return;
+            const legacy = applyBackupData(content, {
               snapshotBefore: true,
               snapshotLabel: "连接数据文件前本机数据"
             });
+            fileHandle = h;
+            document.getElementById("storageStatus").onclick = null;
             setStatus(legacy
               ? "已连接：" + h.name + "；旧版文件缺少的分配器/筛选数据已保留本机内容"
               : "已连接：" + h.name + "，改动自动保存", "connected");
-          } catch (e) {
-            setStatus("读取数据文件失败：" + e.message, "error");
-          }
+        } catch (e) {
+          setStatus("读取数据文件失败：" + e.message + "，点此重试", "error");
         }
       };
     }
@@ -5250,7 +5281,7 @@ function init() {
       const all = uid ? (JSON.parse(localStorage.getItem(BAIDU_LS) || "{}") || {}) : null;
       if (uid) { all[uid] = r; localStorage.setItem(BAIDU_LS, JSON.stringify(all)); }
       else localStorage.setItem(BAIDU_LS, JSON.stringify(r));
-    } catch (e) {}
+    } catch (e) { throw new Error("无法保存同步状态：" + e.message); }
   }
   async function baiduStatusCheck() {
     const stBox = document.getElementById("baiduStatus");
@@ -5298,21 +5329,36 @@ function init() {
     document.getElementById("baiduCode").value = "";
     await baiduStatusCheck();
   };
-  async function baiduPullContent() {
-    const uid = activeAccountUid();
+  function checkSyncAccount(uid) {
+    if (uid !== activeAccountUid() || (db.accountUid && String(db.accountUid) !== uid))
+      throw new Error("账号已切换或与本机数据不符，同步已停止");
+  }
+  async function baiduPullContent(uid, expectedTime) {
+    checkSyncAccount(uid);
+    const revision = editRevision;
     const j = await fetch("/baidu/pull?uid=" + encodeURIComponent(uid)).then(r => r.json());
     if (!j.ok) throw new Error(j.error || "拉取失败");
+    checkSyncAccount(uid);
+    if (revision !== editRevision || Number(j.mtime) !== expectedTime)
+      throw new Error("下载期间数据发生变化，未覆盖本机，请重新同步");
+    const sourceUid = GenshinBackup.parseBackupPayload(j.content).roster.accountUid;
+    if (sourceUid && String(sourceUid) !== uid) throw new Error("云备份 UID 不匹配");
     return { content: j.content, mtime: j.mtime };
   }
-  async function baiduPushContent() {
-    const uid = activeAccountUid();
+  async function baiduPushContent(uid) {
+    checkSyncAccount(uid);
+    const revision = editRevision;
     const j = await fetch("/baidu/push", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ uid, content: JSON.stringify(createBackupData(), null, 2) }) }).then(r => r.json());
     if (!j.ok) throw new Error(j.error || "上传失败");
+    checkSyncAccount(uid);
+    if (!Number.isFinite(Number(j.mtime)) || Number(j.mtime) <= 0)
+      throw new Error("上传时间无效，未清除本机修改标记");
     const rec = baiduRec();
     rec.last_mtime = Number(j.mtime);
-    rec.local_change_ms = 0;
+    rec.local_change_ms = revision === editRevision ? 0 : Math.max(Date.now(), rec.last_mtime * 1000 + 1);
     baiduSaveRec(rec);
     await baiduStatusCheck();
+    if (revision !== editRevision) throw new Error("已上传此前版本，最新改动仍待同步");
     return j.mtime;
   }
   function baiduApplyImport(content) {
@@ -5326,7 +5372,16 @@ function init() {
   function requireBackupApply(content) {
     return baiduApplyImport(content);
   }
+  let syncBusy = false;
   async function baiduSyncNow(silent) {
+    if (syncBusy) return "busy";
+    syncBusy = true;
+    const button = document.getElementById("btnBaiduSync");
+    button.disabled = true;
+    try { return await runCloudSync(silent); }
+    finally { syncBusy = false; button.disabled = false; }
+  }
+  async function runCloudSync(silent) {
     const stBox = document.getElementById("baiduStatus");
     try {
       const uid = activeAccountUid();
@@ -5336,6 +5391,7 @@ function init() {
       }
       const info = await fetch("/baidu/cloud-info?uid=" + encodeURIComponent(uid)).then(r => r.json());
       if (!info.ok) throw new Error(info.error);
+      checkSyncAccount(uid);
       const rec = ensureLocalChangeMarker(uid);
       const last = rec.last_mtime || 0;
       const localChangeMs = Number(rec.local_change_ms || 0);
@@ -5351,7 +5407,7 @@ function init() {
         localChangeMs
       });
       if (decision === "push") {
-        const mt = await baiduPushContent();
+        const mt = await baiduPushContent(uid);
         stBox.textContent = !info.exists
           ? "☁ 已上传当前数据到云端（" + fmt(mt) + "）"
           : "☁ 本地改动已上传云端（" + fmt(mt) + "）";
@@ -5362,22 +5418,22 @@ function init() {
         const useCloud = confirm("两端均有改动。确定使用云端覆盖本机？取消后可选择上传本机数据。");
         if (!useCloud && !confirm("使用本机覆盖云端？取消将停止同步。")) return "cancelled";
         if (useCloud) {
-          const p = await baiduPullContent();
+          const p = await baiduPullContent(uid, mtime);
           const legacy = requireBackupApply(p.content);
           rec.last_mtime = Number(p.mtime); rec.local_change_ms = 0; baiduSaveRec(rec);
           stBox.textContent = "☁ 已拉取云端（" + fmt(p.mtime) + "），本机旧数据已存入自动备份" +
             (legacy ? "；旧版云备份缺少的筛选/分配数据已保留本机内容" : "");
         } else {
-          const p = await baiduPullContent();
+          const p = await baiduPullContent(uid, mtime);
           if (!snapshotConflictBackup(p.content, "云端冲突备份 UID " + uid))
             throw new Error("无法保存云端冲突备份；为避免数据丢失，本次覆盖已取消");
-          const mt = await baiduPushContent();
+          const mt = await baiduPushContent(uid);
           stBox.textContent = "☁ 已用本地覆盖云端（" + fmt(mt) + "），云端旧数据已存入本机自动备份";
         }
         return "conflict-resolved";
       }
       if (decision === "pull") {
-        const p = await baiduPullContent();
+        const p = await baiduPullContent(uid, mtime);
         const legacy = baiduApplyImport(p.content);
         rec.last_mtime = Number(p.mtime); rec.local_change_ms = 0; baiduSaveRec(rec);
         stBox.textContent = "☁ 已从云端拉取（" + fmt(p.mtime) + "）并应用到本页";
@@ -5388,7 +5444,7 @@ function init() {
       return "none";
     } catch (e) {
       stBox.textContent = "❌ " + e.message;
-      if (!silent) throw e;
+      if (silent) setStatus("云同步未完成：" + e.message, "error");
       return "error";
     }
   }
@@ -5512,7 +5568,7 @@ function init() {
         if (setUnmatched) msg += "；另有 " + setUnmatched + " 件的套装名未匹配到米游社官方套装库（先点「更新角色库」刷新官方数据，再重新同步即可对齐）";
         alert(msg);
       }
-      
+
     }
     if (opts.alloc) {
       for (const piece of data.pool) {
@@ -6418,6 +6474,7 @@ function afSave() {
   try {
     localStorage.setItem(AF_LS_KEY, JSON.stringify(afData));
     markLocalDataChanged();
+    if (!suppressLocalChangeMark && fileHandle) queueFileSave();
     return true;
   } catch (e) {
     reportStorageFailure("保存圣遗物筛选数据失败", e);

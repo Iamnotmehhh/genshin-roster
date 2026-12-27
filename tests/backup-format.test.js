@@ -65,3 +65,13 @@ test("retired wish history is stripped from all backup paths without mutating or
   const clean = JSON.stringify(createBackupEnvelope(roster, allocator, artifactFilter), null, 2);
   assert.equal(sanitizeBackupPayload(clean), clean);
 });
+test("rejects malformed rows and unsupported envelopes before applying data", () => {
+  for (const bad of [null, 12, [], "invalid"]) {
+    assert.throws(() => parseBackupPayload({characters:[bad]}));
+    assert.throws(() => parseBackupPayload({...roster,allocPool:[bad]}));
+    const value=createBackupEnvelope(roster,allocator,artifactFilter);
+    value.data.artifactFilter={list:[bad],recycle:[]};
+    assert.throws(() => parseBackupPayload(value));
+  }
+  assert.throws(() => parseBackupPayload({...roster,format:"genshin-roster-backup",version:9}));
+});

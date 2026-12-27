@@ -9,7 +9,8 @@ const {
 
 const roster = { characters: [{ id: "c1", name: "旅行者" }] };
 const allocator = { pool: [{ slot: "花", owner: null, sub: [] }], charIds: ["c1"] };
-const artifactFilter = { list: [{ id: "a1" }], recycle: [{ id: "r1" }] };
+const art={id:"a1",slot:"花",main:"固定生命值",level:0,subs:[{stat:"暴击",value:3.9}]};
+const artifactFilter = { list: [art], recycle: [{ id: "r1",at:42,art:{...art,id:"a2"} }] };
 
 test("round-trips each persisted app data domain", () => {
   const envelope = createBackupEnvelope(roster, allocator, artifactFilter);

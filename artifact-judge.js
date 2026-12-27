@@ -87,6 +87,13 @@ function validateArt(art) {
   const slot = SLOT_ALIAS[art.slot] || art.slot;
   if (!SLOTS.includes(slot)) throw new Error(`非法槽位：${art.slot}（允许：生之花/死之羽/沙/杯/头，可写全称）`);
   if (typeof art.main !== 'string' || !art.main) throw new Error('缺少主词条 main（字符串）');
+  const common = ['攻击力%', '生命值%', '防御力%', '元素精通'];
+  const valid = {
+    生之花: ['固定生命值'], 死之羽: ['固定攻击力'],
+    沙: [...common, '元素充能效率'], 头: [...common, '暴击率', '暴击伤害', '治疗加成'],
+    杯: [...common, '物理伤害加成', ...Array.from('火水雷冰风岩草', e=>e+'元素伤害加成')]
+  };
+  if (!valid[slot].includes(art.main)) throw Error('部位与主词条不匹配');
   if (art.level != null && (!Number.isInteger(art.level) || art.level < 0 || art.level > 20))
     throw new Error(`非法等级：${art.level}（应为 0~20 整数）`);
   const subs = art.subs || [];
@@ -186,7 +193,9 @@ function expectedGain(art, T) {
     const parent = FLAT_FOLD[st] ? '大'+st.slice(1) : st;
     return a + (T.weights[parent] || 0) * (FLAT_FOLD[st] || 1);
   }, 0) / lines.length * scoreArtifact(art,T,{}) / 3;
-  return { eds: nRem * 0.85 * 0.9 * meanW, nRem };
+  // 三行胚子的下一次强化会新增一行，未知属性暂不计收益。
+  const upgrades = Math.max(0,nRem - (4-lines.length));
+  return { eds: upgrades * 0.85 * 0.9 * meanW * lines.length / 4, nRem };
 }
 
 // ---- v2.3 套装适配层 ----
@@ -365,28 +374,30 @@ function bestFit(artInput, opts = {}) {
   const art = validateArt(artInput);
   const eq = rollEq(art.subs || [], opts.scale || 'max');
   const char = opts.char ? getChar(opts.char) : null;
-  const pool = char ? CFG.archetypes.filter(T => char.t.includes(T.id)) : CFG.archetypes;
-  const fit = (mode) => {
-    let best = -1, bestT = null;
-    for (const T of pool) {
-      let b = 0;
-      if (mode !== 'solo' && art.set) {
-        b = setBonus(art, charEff(T,char), opts.setDB, mode === 'pc2' ? 2 : 4, mode === 'pc4').bonus;
-      }
-      const s = scoreArtifact(art, charEff(T, char), eq) + b;
-      if (s > best) { best = s; bestT = T; }
+  if (opts.char && !char) throw Error("角色不存在");
+  const element = art.main.match(/^([火水雷冰风岩草])元素伤害加成/)?.[1];
+  const modes = ["solo","pc2","pc4"];
+  const ranks = modes.map(()=>[]);
+  for (const c of char ? [char] : CFG.char_map) {
+    if (element && c.el !== element) continue;
+    const best = modes.map(()=>({score:0}));
+    for (const T of CFG.archetypes) {
+      if (!c.t.includes(T.id)) continue;
+      const t = charEff(T,c);
+      const base = scoreArtifact(art,t,eq);
+      if (base <= 0) continue;
+      modes.forEach((mode,i)=>{
+        const score = base + (i ? setBonus(art,t,opts.setDB,2*i,i===2).bonus : 0);
+        if (score > best[i].score) best[i] = {score,tag:t.tag,name:c.n};
+      });
     }
-    const element = art.main.match(/^([火水雷冰风岩草])元素伤害加成/)?.[1];
-    const chars = bestT ? (char ? [char] : CFG.char_map)
-      .filter(c => c.t.includes(bestT.id) && (!element || c.el===element))
-      .map(c => {
-        const t=charEff(bestT,c);
-        const bonus=mode==='solo'?0:setBonus(art,t,opts.setDB,mode==='pc2'?2:4,mode==='pc4').bonus;
-        return {name:c.n,value:scoreArtifact(art,t,eq)+bonus};
-      }).filter(c=>c.value>0).sort((a,b)=>b.value-a.value).map(c=>c.name) : [];
-    return { score: best, tag: bestT ? bestT.tag : '—', chars };
-  };
-  return { solo: fit('solo'), pc2: fit('pc2'), pc4: fit('pc4') };
+    best.forEach((r,i)=>{ if(r.score) ranks[i].push(r); });
+  }
+  return Object.fromEntries(modes.map((mode,i)=>{
+    const sorted = ranks[i].sort((a,b)=>b.score-a.score);
+    return [mode,{score:sorted[0]?.score || 0,tag:sorted[0]?.tag || "—",
+      chars: sorted.slice(0,5).map(r=>r.name)}];
+  }));
 }
 
 

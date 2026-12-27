@@ -45,3 +45,18 @@ HTML + CSS + JavaScript 前端（含本地 JavaScript 资源）、Python 3.12 �
 
 MIT
 
+
+## 统一库存与分配
+
+- 升级前建议在旧版导出一次 JSON。完整装备统一存入圣遗物管理。迁移会先留快照，只有穿戴者、部位、主词条、等级、套装和副词条能唯一对应的跨表记录才合并。无归属或无法确认的记录分别保留，建议核对。
+- 缺少主词条或等级的旧装备作为分配草稿保留。可以在分配窗口点「补全入库」。草稿参与估算时可能缺少主词条和套装信息。
+- 角色进度以定位模板为准，未达到目标时按 60 级区分待培养和培养中。未设定位的角色单独归类。
+- 推荐展示各场景按角色特例计算的前五名。分配时按角色有效属性、主词条偏好与实配套装计算。优先角色在总收益方案中权重为 2，副词条充能目标每缺 6.5% 扣 1 分。无对应流派的角色按有效副词条估算。方案仅供参考，不代表实际伤害或全局最优。
+- 备份包含属性权重和定位模板。旧版备份没有这些设置时沿用本机值。不要在新旧版本之间交替覆盖同一份存档。
+- Windows 新写入的百度授权凭证使用当前用户的 DPAPI 保护。旧版明文文件不会自动删除。云端覆盖前复查修改时间，无法完全排除同秒或跨设备并发写入。
+
+## 开发验证
+
+使用 Node.js 22 和 Python 3.12。运行 `node build-af.js` 后执行 `node --test` 和 `python -m unittest discover -s tests`。
+浏览器回归需安装 Playwright 和 Chromium，运行 `python tests/browser_smoke.py`。浏览器测试使用临时档案和模拟网络响应。
+Windows 安装 PyInstaller 后运行 `python -m PyInstaller --clean --noconfirm genshin-roster.spec`，再运行 `python tests/check_package.py dist/genshin-roster.exe` 检查启动及资源完整性。

@@ -30,7 +30,7 @@ test('embedded scripts parse',()=>{
 test('startup removes retired local data and sanitizes previous and conflict snapshots',()=>{
   const vm=require('node:vm');
   const GenshinBackup=require('../backup-format');
-  const roster={characters:[{id:'c'}],gachaWishes:{records:[{id:'old'}]}};
+  const roster={characters:[{id:'c',name:'旅行者'}],gachaWishes:{records:[{id:'old'}]}};
   const old=JSON.stringify(roster);
   const stored=new Map([['roster',old],['genshin-roster-hide-gacha-three','1'],
     ['genshin-roster-backups',JSON.stringify([{data:old,count:1,at:42,label:'old'}])]]);

@@ -33,11 +33,49 @@
     return clean === value ? input : typeof input === "string" ? JSON.stringify(clean) : clean;
   }
 
+  function validateDomains(roster,pool=[],filter) {
+    const ids=new Set();
+    const idOk=id=>typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id);
+    const strings=a=>Array.isArray(a) && a.every(x=>typeof x==="string");
+    const number=n=>Number.isFinite(n) && n>=0;
+    const dict=o=>o && typeof o==="object" && !Array.isArray(o);
+    for(const c of roster.characters) {
+      if(!idOk(c.id) || ids.has(c.id) || typeof c.name!=="string" || !c.name.trim() ||
+        (c.talents!=null && (!Array.isArray(c.talents)||c.talents.length!==3||!c.talents.every(number))) ||
+        ["level","constellation","weaponLevel","weaponCopy"].some(k=>c[k]!=null&&!number(c[k])) ||
+        (c.substats!=null && c.substats!=="ok" && !number(c.substats)) ||
+        (c.weapon!=null && typeof c.weapon!=="string") || (c.effAttrs!=null&&!strings(c.effAttrs)))
+        throw Error("角色字段无效或编号重复");
+      ids.add(c.id);
+    }
+    const prefs=roster.preferences;
+    if(prefs!=null && (!dict(prefs.weights)||!dict(prefs.roles) ||
+      !Object.values(prefs.weights).every(number)||!Object.values(prefs.roles).every(strings)))
+      throw Error("属性设置无效");
+    if(!records(pool)||pool.some(p=>!["花","羽","沙","杯","头"].includes(p.slot) ||
+      !records(p.sub)||p.sub.some(x=>typeof x.t!=="string"||!number(x.v)))) throw Error("圣遗物草稿无效");
+    if(!filter) return;
+    const seen=new Set();
+    function check(a) {
+      if(!a || !idOk(a.id) || seen.has(a.id) || !["花","羽","沙","杯","头"].includes(a.slot) ||
+        typeof a.main!=="string" || !Number.isInteger(a.level) || a.level<0 || a.level>20 ||
+        !records(a.subs) || a.subs.some(x=>typeof x.stat!=="string"||!number(x.value)))
+        throw Error("圣遗物字段无效或编号重复");
+      seen.add(a.id);
+    }
+    filter.list.forEach(check);
+    for(const r of filter.recycle) {
+      if(!idOk(r.id)||!number(r.at)) throw Error("回收站数据无效");
+      check(r.art);
+    }
+  }
+
   function parseBackupPayload(input) {
     const value = typeof input === "string" ? JSON.parse(input) : input;
     if (isRoster(value) && !Object.prototype.hasOwnProperty.call(value, "format")) {
       if (Array.isArray(value.allocPool) && !records(value.allocPool))
         throw new Error("旧版分配器数据无效");
+      validateDomains(value,value.allocPool);
       return {
         legacy: true,
         roster: stripRetiredRosterFields(value),
@@ -71,6 +109,7 @@
       throw new Error("备份中的圣遗物筛选数据无效");
     }
 
+    validateDomains(data.roster,data.allocator.pool,data.artifactFilter);
     return {
       legacy: false,
       roster: stripRetiredRosterFields(data.roster),

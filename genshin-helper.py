@@ -291,7 +291,17 @@ def mask_secret(value):
     return value[:3] + "*" * max(3, len(value) - 6) + value[-3:]
 
 
+CRED_STORE = os.path.join(APP_DATA, "oauth.json")
+UPLOAD_LOCK = threading.Lock()
+
 def baidu_cred():
+    if os.name == "nt" and os.path.exists(CRED_STORE):
+        try:
+            with open(CRED_STORE, encoding="utf-8") as f:
+                return json.loads(_dpapi(False, f.read()))
+        except (OSError, ValueError, TypeError):
+            return None
+
     try:
         credfile = BAIDU_CRED_FILE if os.path.exists(BAIDU_CRED_FILE) else os.path.join(HERE, "百度凭证.json")
         return json.load(open(credfile, encoding="utf-8"))
@@ -300,8 +310,11 @@ def baidu_cred():
 
 
 def baidu_save_cred(d):
-    with open(BAIDU_CRED_FILE, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
+    path = CRED_STORE if os.name == "nt" else BAIDU_CRED_FILE
+    value = json.dumps(d, ensure_ascii=False)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(_dpapi(True, value) if os.name == "nt" else value)
+    os.replace(path + ".tmp", path)
 
 
 def baidu_token():
@@ -370,7 +383,7 @@ def baidu_find_cloud_backup(token, uid=""):
     direct = BAIDU_CLOUD_DIR + "/" + backup_name
     try:
         paths = json.dumps([direct])
-        r = baidu_api_get("/xpan/filemetas?access_token=1&paths=" + urllib.parse.quote(paths) + "&dlink=0", token)
+        r = baidu_api_get("/xpan/filemetas?paths=" + urllib.parse.quote(paths) + "&dlink=0", token)
         if r.get("errno") == 0:
             lst = (r.get("info") or [])
             if lst and not lst[0].get("isdir"):
@@ -421,7 +434,12 @@ def baidu_upload(token, content, uid=""):
             r = json.loads(urllib.request.urlopen(req, timeout=60).read().decode("utf-8"))
             if r.get("errno") not in (0, None):
                 raise RuntimeError("上传失败 errno=" + str(r.get("errno")))
-            return r.get("mtime") or int(time.time())
+            if r.get("mtime"):
+                return r["mtime"]
+            found, stamp = baidu_find_cloud_backup(token, uid)
+            if not found or not stamp:
+                return None
+            return stamp
         except urllib.error.HTTPError as e:
             detail = ""
             try: detail = e.read().decode("utf-8", "replace")[:150]
@@ -605,7 +623,13 @@ class Handler(BaseHTTPRequestHandler):
                 content = str(body.get("content", "")).encode("utf-8")
                 if not content: raise RuntimeError("内容为空")
                 uid = str(body.get("uid", "")).strip()
-                mtime = baidu_upload(token, content, uid)
+                if not re.fullmatch(r"[0-9]{9}", uid):
+                    raise ValueError("UID 无效")
+                with UPLOAD_LOCK:
+                    path, stamp = baidu_find_cloud_backup(token, uid)
+                    if (path and not stamp) or body.get("expectedMtime") != (stamp if path else 0):
+                        raise RuntimeError("云端版本已变化，请重新同步")
+                    mtime = baidu_upload(token, content, uid)
                 self._json({"ok": True, "mtime": mtime})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
@@ -653,11 +677,13 @@ def main():
     probe = socket.socket()
     port_busy = probe.connect_ex(("127.0.0.1", PORT)) == 0
     probe.close()
-    open_app_window()                        # 先开窗口（含已运行的情况）
     if port_busy:
+        open_app_window()
         print("助手已在运行，仅重新打开窗口")
         return
     SERVER = HelperServer(("127.0.0.1", PORT), Handler)
+    if not os.environ.get("ROSTER_HEADLESS"):
+        open_app_window()
     threading.Thread(target=heartbeat_watchdog, daemon=True).start()
     SERVER.serve_forever()
 

@@ -27,7 +27,7 @@ with sync_playwright() as pw:
     }""")
     p.reload()
     assert p.evaluate("[afData.list.length,allocPool.length,db.gachaWishes===undefined]")==[1,1,True],errors
-    p.select_option("#training",label="培养中")
+    p.select_option("#training",label="养成中")
     assert p.locator("#tableArea").get_by_text("温迪",exact=True).count()==1
     p.click("#tabFilter")
     p.locator("#afTableArea").get_by_text("编辑",exact=True).click()
@@ -43,10 +43,10 @@ with sync_playwright() as pw:
     p.reload()
     assert p.evaluate("afData.list.length===1 && afData.list[0].subs[0].value===3.5")
     p.click("#tabRecords")
-    p.click("header summary")
+    p.click("#dataMenu summary")
     assert p.is_visible("#btnExport")
     p.route("**/uid/sync**",lambda r:r.fulfill(json={"ok":True,"characters":[{"name":"温迪","level":90,"talents":[8,9,9],"weapon":"测试"}],"pool":[{"slot":"花","owner":"温迪","main":"固定生命值","lv":0,"sub":[{"t":"暴击率","v":3.5},{"t":"暴击伤害","v":7.8},{"t":"攻击力%","v":5.8}]}]}))
-    p.click("header summary")
+    p.click("#dataMenu summary")
     p.click("#btnMhy")
     p.fill("#syncUid","123456789")
     for _ in range(2):
@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         p.wait_for_function("document.getElementById('mhyStatus').textContent.includes('展柜已更新')")
         assert p.evaluate("afData.list.length===1"),errors
     p.click("#btnMhyClose")
-    p.click("#btnAlloc")
+    p.get_by_text("养成工具",exact=True).click(); p.click("#btnAlloc")
     p.get_by_text("补全入库",exact=True).click()
     p.fill("#afMLevel","0")
     for i,val in enumerate(["3.9","7.8","5.8"]):
@@ -68,6 +68,69 @@ with sync_playwright() as pw:
     p.locator("#afTableArea [onclick^=afShowScoreDetail]").first.click()
     assert p.is_visible("#afScoreDialog"),errors
     p.keyboard.press("Escape")
+    # New roster flow: manual input uses actual values, not goal defaults.
+    p.click("#tabRecords")
+    p.select_option("#training",value="")
+    p.click("#btnAdd")
+    p.fill("#f_name","芙宁娜")
+    p.select_option("#f_role",label="副C")
+    assert p.input_value("#f_level")=="1"
+    assert p.input_value("#f_talentQuick")=="1/1/1"
+    p.fill("#f_talentQuick","1/9/10")
+    p.fill("#f_level","80")
+    p.fill("#f_next","补充能")
+    p.click("#btnSaveNext")
+    assert p.is_visible("#editDialog") and p.input_value("#f_name")==""
+    p.click("#btnCancelEdit")
+    rid=p.evaluate("db.characters.find(c=>c.name==='芙宁娜').id")
+    assert p.evaluate("db.characters.find(c=>c.name==='芙宁娜').talents")==[1,9,10]
+    p.locator(f'[data-profile="{rid}"]').first.click()
+    assert "养成中" in p.inner_text("#pf_state")
+    p.click("#pf_goal_panel summary")
+    p.fill("#goal_level","80")
+    p.fill("#goal_weaponLevel","")
+    p.fill("#goal_substats","")
+    p.click("#pf_goal_save")
+    assert "补充能" in p.inner_text("#pf_next")
+    p.fill("#pf_task","")
+    assert "已完成" in p.inner_text("#pf_state")
+    p.click("#pf_pause")
+    assert "暂不培养" in p.inner_text("#pf_state")
+    p.click("#pf_close")
+    p.select_option("#training",label="暂不培养")
+    assert p.locator("#tableArea").get_by_text("芙宁娜",exact=True).count()==1
+    p.get_by_text("更多操作",exact=True).click()
+    p.click("#btnBatch")
+    p.click("#batchAll")
+    assert "1 个" in p.inner_text("#batchCount")
+    p.select_option("#batchPause",value="resume")
+    p.click("#batchSave")
+    p.select_option("#training",value="")
+    p.locator(f'tr[data-id="{rid}"] td[data-edit="level"]').click()
+    p.locator(".inline-editor input").fill("90")
+    p.keyboard.press("Escape")
+    assert p.evaluate("db.characters.find(c=>c.name==='芙宁娜').level")==80
+    p.locator(f'tr[data-id="{rid}"] td[data-edit="talents"]').click()
+    p.locator(".inline-editor input").fill("1/10/10")
+    p.keyboard.press("Enter")
+    assert p.evaluate("db.characters.find(c=>c.name==='芙宁娜').talents")==[1,10,10]
+    p.reload()
+    assert p.evaluate("db.characters.find(c=>c.name==='芙宁娜').goal.level")==80
+    p.locator(f'[data-profile="{rid}"]').first.click()
+    p.evaluate("window.confirm=()=>true")
+    p.click("#pf_delete")
+    assert p.evaluate("!db.characters.some(c=>c.name==='芙宁娜')")
+    p.click("#btnUndoChar")
+    assert p.evaluate("db.characters.find(c=>c.name==='芙宁娜').goal.level")==80
+    # Partial UID data must preserve the existing custom target, note, date and actual substats.
+    p.evaluate("""()=>{const c=db.characters.find(c=>c.name==='芙宁娜');c.notes='保留备注';c.substats=27.5;c.paused=true;saveAll();}""")
+    p.route("**/uid/sync**",lambda r:r.fulfill(json={"ok":True,"characters":[{"name":"芙宁娜","level":90,"talents":[1,10,10],"weapon":"测试"}],"pool":[]}))
+    p.click("#btnMhy")
+    p.click("#btnUidSync")
+    p.click("#btnConfirmOk")
+    p.wait_for_function("document.getElementById('mhyStatus').textContent.includes('展柜已更新')")
+    p.click("#btnMhyClose")
+    assert p.evaluate("""()=>{const c=db.characters.find(c=>c.name==='芙宁娜');return c.goal.level===80&&c.notes==='保留备注'&&c.substats===27.5&&c.paused&&c.level===90}""")
     print("8 x 100 browser worker ms",p.evaluate("""async()=>{
       const start=performance.now();
       const recs=AF.CFG.char_map.slice(0,8).map(c=>({name:c.n,role:'主C'}));

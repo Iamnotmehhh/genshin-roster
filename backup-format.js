@@ -39,12 +39,17 @@
     const strings=a=>Array.isArray(a) && a.every(x=>typeof x==="string");
     const number=n=>Number.isFinite(n) && n>=0;
     const dict=o=>o && typeof o==="object" && !Array.isArray(o);
+    const goalNumber=(n,max,min=1,integer=true)=>n===null || (typeof n==="number" && Number.isFinite(n) && n>=min && n<=max && (!integer||Number.isInteger(n)));
+    const validGoal=g=>dict(g) && goalNumber(g.level,90) && goalNumber(g.weaponLevel,90) &&
+      goalNumber(g.substats,100,0,false) && Array.isArray(g.talents) && g.talents.length===3 && g.talents.every(n=>goalNumber(n,10));
     for(const c of roster.characters) {
       if(!idOk(c.id) || ids.has(c.id) || typeof c.name!=="string" || !c.name.trim() ||
         (c.talents!=null && (!Array.isArray(c.talents)||c.talents.length!==3||!c.talents.every(number))) ||
         ["level","constellation","weaponLevel","weaponCopy"].some(k=>c[k]!=null&&!number(c[k])) ||
         (c.substats!=null && c.substats!=="ok" && !number(c.substats)) ||
-        (c.weapon!=null && typeof c.weapon!=="string") || (c.effAttrs!=null&&!strings(c.effAttrs)))
+        (c.weapon!=null && typeof c.weapon!=="string") || (c.effAttrs!=null&&!strings(c.effAttrs)) ||
+        (c.goal!=null&&!validGoal(c.goal)) || (c.paused!=null&&typeof c.paused!=="boolean") ||
+        (c.nextTask!=null&&typeof c.nextTask!=="string"))
         throw Error("角色字段无效或编号重复");
       ids.add(c.id);
     }

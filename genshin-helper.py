@@ -12,7 +12,9 @@
 
 启动：双击 原神养成记录助手.exe（打包版），或命令行 python genshin-helper.py
 """
-import hashlib
+import base64
+import ctypes
+from ctypes import wintypes
 import json
 import re
 import os
@@ -30,6 +32,11 @@ PORT = int(os.environ.get("HELPER_PORT", "8642"))
 HERE = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
 BASE = getattr(sys, "_MEIPASS", HERE)               # PyInstaller 打包后资源目录
 INDEX_HTML = os.path.join(BASE, "index.html")
+APP_DATA = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "genshin-roster")
+os.makedirs(APP_DATA, exist_ok=True)
+HEARTBEAT_TIMEOUT = 20
+LAST_HEARTBEAT = time.time()
+HEARTBEAT_LOCK = threading.Lock()
 # ---------------- UID 展柜同步（Enka 线路，无需登录） ----------------
 # 数据源：enka.network/api/uid/{uid}（国内直连常被墙，走多线路赛跑 + 磁盘缓存兜底）
 # 名字解析：Enka 官方 store/gi/locs.json（zh-cn，含全部角色/武器名的 Enka hash 映射）
@@ -199,6 +206,7 @@ def uid_cache_put(uid, data):
 BAIDU_KEY_FILE = os.path.join(HERE, "baidu-keys.txt")            # 兼容旧中文名：百度同步密钥.txt
 BAIDU_KEY_FILE_OLD = os.path.join(HERE, "百度同步密钥.txt")
 BAIDU_CRED_FILE = os.path.join(HERE, "baidu-credential.json")     # 兼容旧中文名：百度凭证.json
+BAIDU_KEY_STORE = os.path.join(APP_DATA, "baidu-keys.json")
 BAIDU_OAUTH = "https://openapi.baidu.com/oauth/2.0"
 BAIDU_API = "https://pan.baidu.com/rest/2.0"               # 注意：路径 qs 以 /xpan/ 开头，这里不能带 xpan
 BAIDU_REDIRECT = "https://openapi.baidu.com/oauth/2.0/login_success"   # 桌面应用标准回跳页（显示授权码）
@@ -207,7 +215,10 @@ BAIDU_CLOUD_DIR = "/apps/原神养成记录"              # 应用专属目录�
 
 
 def baidu_keys():
-    """读密钥文件：两行 AppKey / SecretKey，容忍 'AppKey: xxx' 标签前缀"""
+    """读取已保存的密钥；没有安全存储时兼容旧版密钥文件。"""
+    stored = baidu_load_keys()
+    if stored:
+        return stored
     try:
         keyfile = BAIDU_KEY_FILE if os.path.exists(BAIDU_KEY_FILE) else BAIDU_KEY_FILE_OLD
         lines = [l.strip() for l in open(keyfile, encoding="utf-8") if l.strip()]
@@ -221,13 +232,76 @@ def baidu_keys():
             if v:
                 vals.append(v)
         if len(vals) >= 2 and vals[0] and vals[1]:
+            try:
+                baidu_save_keys(vals[0], vals[1])
+            except Exception:
+                pass
             return vals[0], vals[1]
     except Exception:
         pass
     return None
 
 
+def _dpapi(protect, value):
+    """Use Windows DPAPI for local-only secret storage."""
+    if os.name != "nt":
+        if protect:
+            return base64.b64encode(value.encode("utf-8")).decode("ascii")
+        return base64.b64decode(value).decode("utf-8")
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    raw = value.encode("utf-8") if protect else base64.b64decode(value)
+    src = ctypes.create_string_buffer(raw)
+    inp = Blob(len(raw), ctypes.cast(src, ctypes.POINTER(ctypes.c_char)))
+    out = Blob()
+    crypt = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+    if not crypt(ctypes.byref(inp), None, None, None, None, 0, ctypes.byref(out)):
+        raise OSError("Windows 数据保护失败")
+    try:
+        result = ctypes.string_at(out.pbData, out.cbData)
+        return base64.b64encode(result).decode("ascii") if protect else result.decode("utf-8")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def baidu_load_keys():
+    try:
+        with open(BAIDU_KEY_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        return _dpapi(False, data["app_key"]), _dpapi(False, data["secret_key"])
+    except Exception:
+        return None
+
+
+def baidu_save_keys(app_key, secret_key):
+    if not app_key or not secret_key:
+        raise ValueError("AppKey 和 SecretKey 不能为空")
+    data = {"app_key": _dpapi(True, app_key), "secret_key": _dpapi(True, secret_key)}
+    tmp = BAIDU_KEY_STORE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, BAIDU_KEY_STORE)
+
+
+def mask_secret(value):
+    if not value:
+        return ""
+    if len(value) <= 6:
+        return "*" * len(value)
+    return value[:3] + "*" * max(3, len(value) - 6) + value[-3:]
+
+
+CRED_STORE = os.path.join(APP_DATA, "oauth.json")
+UPLOAD_LOCK = threading.Lock()
+
 def baidu_cred():
+    if os.name == "nt" and os.path.exists(CRED_STORE):
+        try:
+            with open(CRED_STORE, encoding="utf-8") as f:
+                return json.loads(_dpapi(False, f.read()))
+        except (OSError, ValueError, TypeError):
+            return None
+
     try:
         credfile = BAIDU_CRED_FILE if os.path.exists(BAIDU_CRED_FILE) else os.path.join(HERE, "百度凭证.json")
         return json.load(open(credfile, encoding="utf-8"))
@@ -236,8 +310,11 @@ def baidu_cred():
 
 
 def baidu_save_cred(d):
-    with open(BAIDU_CRED_FILE, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
+    path = CRED_STORE if os.name == "nt" else BAIDU_CRED_FILE
+    value = json.dumps(d, ensure_ascii=False)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(_dpapi(True, value) if os.name == "nt" else value)
+    os.replace(path + ".tmp", path)
 
 
 def baidu_token():
@@ -294,29 +371,40 @@ def baidu_app_dirs(token):
     return [x["path"] for x in (r.get("list") or []) if x.get("isdir")]
 
 
-def baidu_find_cloud_backup(token):
+def baidu_backup_name(uid=""):
+    uid = re.sub(r"\D", "", str(uid or "")).strip()
+    return f"genshin-roster-backup-{uid}.json" if len(uid) == 9 else CLOUD_BACKUP_NAME
+
+
+def baidu_find_cloud_backup(token, uid=""):
     """定位云端备份文件 → (path, server_mtime) 或 (None, None)。
-       优先直查专属目录 /apps/原神养成记录/（应用名），失败再退回全目录扫描"""
-    direct = BAIDU_CLOUD_DIR + "/" + CLOUD_BACKUP_NAME
+       直查失败时扫描应用目录；无法完整确认时抛错，避免把查询失败当作无备份。"""
+    backup_name = baidu_backup_name(uid)
+    direct = BAIDU_CLOUD_DIR + "/" + backup_name
     try:
         paths = json.dumps([direct])
-        r = baidu_api_get("/xpan/filemetas?access_token=1&paths=" + urllib.parse.quote(paths) + "&dlink=0", token)
+        r = baidu_api_get("/xpan/filemetas?paths=" + urllib.parse.quote(paths) + "&dlink=0", token)
         if r.get("errno") == 0:
             lst = (r.get("info") or [])
             if lst and not lst[0].get("isdir"):
                 return lst[0]["path"], lst[0].get("server_mtime")
     except Exception:
         pass
-    try:
-        for d in baidu_app_dirs(token):
-            try:
-                for x in baidu_api_get(f"/xpan/file?method=list&dir={urllib.parse.quote(d)}&web=1", token).get("list") or []:
-                    if not x.get("isdir") and x.get("server_filename") == CLOUD_BACKUP_NAME:
-                        return x["path"], x.get("server_mtime")
-            except Exception:
-                continue                                     # 单个目录列举失败不影响整体
-    except Exception:
-        pass
+
+    # A missing file is safe to report only after every visible app directory
+    # has been listed successfully. A partial scan must never trigger an upload.
+    for d in baidu_app_dirs(token):
+        try:
+            result = baidu_api_get(
+                f"/xpan/file?method=list&dir={urllib.parse.quote(d)}&web=1", token)
+        except Exception as e:
+            raise RuntimeError(f"无法确认百度云备份是否存在（目录 {d} 查询失败）：{e}") from e
+        if result.get("errno") != 0:
+            raise RuntimeError(
+                f"无法确认百度云备份是否存在（目录 {d} 查询失败 errno={result.get('errno')}）")
+        for item in result.get("list") or []:
+            if not item.get("isdir") and item.get("server_filename") == backup_name:
+                return item["path"], item.get("server_mtime")
     return None, None
 
 
@@ -326,13 +414,14 @@ def baidu_download(token, path):
     return urllib.request.urlopen(req, timeout=60).read()
 
 
-def baidu_upload(token, content):
+def baidu_upload(token, content, uid=""):
     """单步上传（官方"单步上传"接口，≤4MB 文件专用，覆盖写）到 /apps/专属目录。返回 server_mtime。
        注意：不能用三步式 precreate/superfile/create（实测会踩 IDC 路由 403/-11015、internal error 等坑）"""
-    target = BAIDU_CLOUD_DIR + "/" + CLOUD_BACKUP_NAME
+    backup_name = baidu_backup_name(uid)
+    target = BAIDU_CLOUD_DIR + "/" + backup_name
     path_q = urllib.parse.quote(target)
     boundary = "----genshinroster" + str(int(time.time() * 1000))
-    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{CLOUD_BACKUP_NAME}\"\r\n"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{backup_name}\"\r\n"
             f"Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
     url = (f"{BAIDU_API}/xpan/file?method=upload&access_token={token}"
            f"&path={path_q}&ondup=overwrite")                      # ondup=overwrite：冲突覆盖，不产生副本
@@ -345,7 +434,12 @@ def baidu_upload(token, content):
             r = json.loads(urllib.request.urlopen(req, timeout=60).read().decode("utf-8"))
             if r.get("errno") not in (0, None):
                 raise RuntimeError("上传失败 errno=" + str(r.get("errno")))
-            return r.get("mtime") or int(time.time())
+            if r.get("mtime"):
+                return r["mtime"]
+            found, stamp = baidu_find_cloud_backup(token, uid)
+            if not found or not stamp:
+                return None
+            return stamp
         except urllib.error.HTTPError as e:
             detail = ""
             try: detail = e.read().decode("utf-8", "replace")[:150]
@@ -358,87 +452,6 @@ def baidu_upload(token, content):
     raise RuntimeError("上传失败（已重试）：" + last)
 
 
-# ---------------- 抽卡记录同步（读游戏缓存 → 米哈游祈愿 API） ----------------
-# 原理：游戏内打开「祈愿历史记录」页面时，本机会留下带 authkey 的请求 URL（存于 webCaches 缓存，
-#       约 24 小时有效）；助手从缓存提取 URL → 调官方祈愿接口分页拉取全部记录。authkey 只在本机使用。
-GACHA_CACHE_BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Low", "miHoYo", "原神", "webCaches")
-GACHA_TYPES = [301, 302, 200, 500, 100]        # 角色活动/武器活动/常驻/集录/新手
-GACHA_JOB = {"running": False, "done": False, "error": None, "records": None, "fetched": 0, "log": []}
-
-def gacha_find_url():
-    """从游戏 webCaches 里提取最近一次的祈愿历史 URL（含 authkey）→ (url, None) 或 (None, 错误)"""
-    base = GACHA_CACHE_BASE
-    if not os.path.isdir(base):
-        return None, "没找到游戏缓存目录（原神需要装在这台电脑上）：" + base
-    best = None
-    for ver in os.listdir(base):
-        f = os.path.join(base, ver, "Cache_Data", "data_2")
-        if os.path.isfile(f) and (best is None or ver > best[0]):
-            best = (ver, f)
-    if not best:
-        return None, "缓存目录里没有 data_2 文件"
-    try:
-        data = open(best[1], "rb").read().decode("utf-8", "replace")
-    except Exception as e:
-        return None, "读取缓存失败：" + str(e)
-    urls = re.findall(r'https://public-operation-hk4e\.mihoyo\.com/gacha_info/api/getGachaLog[^\s"\'\\]*', data)
-    if not urls:
-        return None, "缓存里没有抽卡记录 URL——请先在游戏里打开一次「祈愿历史记录」页面，再回来点同步"
-    return urls[-1].replace("&", "&"), None
-
-
-def gacha_fetch_all(url, known_ids, progress_cb=None):
-    """按 5 种卡池分页拉取全部祈愿记录；增量：某页全部 id 已知则该池提前结束"""
-    p = urllib.parse.urlparse(url)
-    base = f"{p.scheme}://{p.netloc}{p.path}"
-    params = {k: v[0] for k, v in urllib.parse.parse_qs(p.query).items()}
-    out = []
-    for gtype in GACHA_TYPES:
-        end_id = "0"
-        while True:
-            q = dict(params)
-            q.update({"gacha_type": str(gtype), "size": "20", "end_id": end_id})
-            u = base + "?" + urllib.parse.urlencode(q)
-            req = urllib.request.Request(u, headers={"User-Agent": "genshin-roster/1.0"})
-            r = json.loads(urllib.request.urlopen(req, timeout=20).read().decode("utf-8"))
-            if r.get("retcode") != 0:
-                raise RuntimeError(f"祈愿接口 retcode={r.get('retcode')}：请先在游戏里重新打开一次「祈愿历史记录」页面（authkey 约 24 小时过期）")
-            lst = (r.get("data") or {}).get("list") or []
-            out.extend(lst)
-            if progress_cb:
-                progress_cb(gtype, len(out))
-            if len(lst) < 20:
-                break
-            if known_ids and all(x.get("id") in known_ids for x in lst):
-                break                                    # 本页全是已知记录，增量结束
-            end_id = lst[-1]["id"]
-            time.sleep(0.15)                             # 礼貌限速
-    return out
-
-
-def gacha_job_start(known_ids):
-    if GACHA_JOB["running"]:
-        return
-    GACHA_JOB.update({"running": True, "done": False, "error": None, "records": None, "fetched": 0, "log": []})
-    def work():
-        try:
-            url, err = gacha_find_url()
-            if err:
-                raise RuntimeError(err)
-            known = set(known_ids or [])
-            def cb(pool, total):
-                GACHA_JOB["log"] = (GACHA_JOB["log"] + [f"卡池{pool} 已取 {total} 条"])[-5:]
-                GACHA_JOB["fetched"] = total
-            recs = gacha_fetch_all(url, known, cb)
-            GACHA_JOB.update({"done": True, "records": recs, "fetched": len(recs)})
-        except Exception as e:
-            GACHA_JOB.update({"done": True, "error": str(e)})
-        finally:
-            GACHA_JOB["running"] = False
-    threading.Thread(target=work, daemon=True).start()
-
-
-# ---------------- HTTP 服务器 ----------------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):          # 静默访问日志
         pass
@@ -471,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         if path in ("/", "/index.html"):
             self._html_file(INDEX_HTML)
-        elif path == "/af-sets-data.js":
+        elif path in ("/af-sets-data.js", "/backup-format.js", "/sync-policy.js", "/allocation-search.js"):
             # 数据文件：打包后在 _MEIPASS，源码运行时在脚本目录
             fname = os.path.join(BASE, path.lstrip("/"))
             if not os.path.exists(fname):
@@ -489,11 +502,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif path == "/ping":
             self._json({"helper": True})
+        elif path == "/heartbeat":
+            global LAST_HEARTBEAT
+            with HEARTBEAT_LOCK:
+                LAST_HEARTBEAT = time.time()
+            self._json({"ok": True})
         elif path == "/uid/sync":
             # UID 展柜同步（Enka，无需登录；多线路抓取 + 6 小时缓存，?refresh=1 强制刷新）
             try:
                 uid = qs.get("uid", [""])[0].strip()
-                if not uid.isdigit():
+                if not re.fullmatch(r"\d{9}", uid):
                     raise RuntimeError("UID 必须是 9 位数字")
                 refresh = qs.get("refresh", ["0"])[0] == "1"
                 cached = uid_cache_get(uid, refresh)
@@ -509,7 +527,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/baidu/status":
             keys = baidu_keys()
             cred = baidu_cred()
-            self._json({"hasKey": bool(keys), "authorized": bool(cred and cred.get("access_token")),
+            self._json({"hasKey": bool(keys),
+                        "appKey": mask_secret(keys[0]) if keys else "",
+                        "secretKey": mask_secret(keys[1]) if keys else "",
+                        "authorized": bool(cred and cred.get("access_token")),
                         "expires_at": (cred or {}).get("expires_at")})
         elif path == "/baidu/authorize-url":
             keys = baidu_keys()
@@ -543,35 +564,38 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 token, err = baidu_token()
                 if err: raise RuntimeError(err)
-                p, m = baidu_find_cloud_backup(token)
-                self._json({"ok": True, "mtime": m})
+                uid = qs.get("uid", [""])[0].strip()
+                p, m = baidu_find_cloud_backup(token, uid)
+                self._json({"ok": True, "exists": bool(p), "mtime": m})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
         elif path == "/baidu/pull":
             try:
                 token, err = baidu_token()
                 if err: raise RuntimeError(err)
-                p, m = baidu_find_cloud_backup(token)
+                uid = qs.get("uid", [""])[0].strip()
+                p, m = baidu_find_cloud_backup(token, uid)
                 if not p: raise RuntimeError("云端还没有备份文件")
                 content = baidu_download(token, p).decode("utf-8")
                 self._json({"ok": True, "content": content, "mtime": m})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
-        elif path == "/gacha/progress":
-            self._json({"ok": True, "running": GACHA_JOB["running"], "done": GACHA_JOB["done"],
-                        "fetched": GACHA_JOB["fetched"], "log": GACHA_JOB["log"][-3:],
-                        "error": GACHA_JOB["error"],
-                        "records": (GACHA_JOB["records"] if GACHA_JOB["done"] and not GACHA_JOB["error"] else None)})
         else:
             self.send_error(404)
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/gacha/sync":
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-            gacha_job_start([str(x) for x in (body.get("known_ids") or [])])
-            self._json({"ok": True, "started": True})
+        if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            self.send_error(403)
+            return
+        if parsed.path == "/baidu/keys":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                baidu_save_keys(str(body.get("appKey", "")).strip(), str(body.get("secretKey", "")).strip())
+                self._json({"ok": True})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
         elif parsed.path == "/baidu/exchange":
             keys = baidu_keys()
             try:
@@ -598,7 +622,14 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
                 content = str(body.get("content", "")).encode("utf-8")
                 if not content: raise RuntimeError("内容为空")
-                mtime = baidu_upload(token, content)
+                uid = str(body.get("uid", "")).strip()
+                if not re.fullmatch(r"[0-9]{9}", uid):
+                    raise ValueError("UID 无效")
+                with UPLOAD_LOCK:
+                    path, stamp = baidu_find_cloud_backup(token, uid)
+                    if (path and not stamp) or body.get("expectedMtime") != (stamp if path else 0):
+                        raise RuntimeError("云端版本已变化，请重新同步")
+                    mtime = baidu_upload(token, content, uid)
                 self._json({"ok": True, "mtime": mtime})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
@@ -616,6 +647,16 @@ class HelperServer(ThreadingHTTPServer):
 
 
 SERVER = None
+
+
+def heartbeat_watchdog():
+    while True:
+        time.sleep(5)
+        with HEARTBEAT_LOCK:
+            stale = time.time() - LAST_HEARTBEAT
+        if stale > HEARTBEAT_TIMEOUT and SERVER is not None:
+            threading.Thread(target=SERVER.shutdown, daemon=True).start()
+            return
 
 def open_app_window():
     """用 Edge/Chrome 的应用模式打开（无地址栏，看起来像独立软件）"""
@@ -636,13 +677,17 @@ def main():
     probe = socket.socket()
     port_busy = probe.connect_ex(("127.0.0.1", PORT)) == 0
     probe.close()
-    open_app_window()                        # 先开窗口（含已运行的情况）
     if port_busy:
+        open_app_window()
         print("助手已在运行，仅重新打开窗口")
         return
     SERVER = HelperServer(("127.0.0.1", PORT), Handler)
+    if not os.environ.get("ROSTER_HEADLESS"):
+        open_app_window()
+    threading.Thread(target=heartbeat_watchdog, daemon=True).start()
     SERVER.serve_forever()
 
 
 if __name__ == "__main__":
     main()
+

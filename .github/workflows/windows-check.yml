@@ -1,0 +1,87 @@
+name: Windows roster checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_v120:
+        description: Publish v1.2.0 after checks (main only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: node build-af.js
+      - run: node --test
+      - run: python -m unittest discover -s tests
+      - run: python -m pip install pyinstaller playwright
+      - run: python -m playwright install chromium
+      - run: python tests/browser_smoke.py
+      - run: python -m PyInstaller --clean --noconfirm genshin-roster.spec
+      - run: python tests/check_package.py dist/genshin-roster.exe
+      - name: Generate executable checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist/genshin-roster.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  genshin-roster.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genshin-roster-windows
+          path: |
+            dist/genshin-roster.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+  publish_v120:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v1.2.0')) || (github.event_name == 'workflow_dispatch' && inputs.publish_v120))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: genshin-roster-windows
+          path: release
+      - name: Publish verified Windows executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          gh release create v1.2.0 release/genshin-roster.exe release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "原神养成记录助手 v1.2.0" --notes-file RELEASE-v1.2.0.md --latest
+          gh release view v1.2.0 --json tagName,isDraft,isPrerelease,assets
+      - name: Remove only merged optimization branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin --prune
+          for branch in 'improve/v1.1.0-offline-wishes' 'iamnotmehhh-project-improvement-mode'; do
+            ref="refs/remotes/origin/$branch"
+            if ! git show-ref --verify --quiet "$ref"; then
+              echo "Already absent: $branch"
+              continue
+            fi
+            tip=$(git rev-parse "$ref")
+            if ! git merge-base --is-ancestor "$tip" "$GITHUB_SHA"; then
+              echo "::warning::Preserving $branch because it has unmerged commits."
+              continue
+            fi
+            git push --force-with-lease="refs/heads/$branch:$tip" origin ":refs/heads/$branch"
+          done
